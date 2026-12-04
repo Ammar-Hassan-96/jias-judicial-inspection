@@ -1,0 +1,33 @@
+# -*- coding: utf-8 -*-
+"""JIAS backend entry point. The code lives in jias_parts/ (13 topic files). They run in this
+file's namespace, in order, exactly as when it was one file (so behavior is unchanged).
+To edit: change the relevant part file. Order is fixed by PARTS below."""
+import os as _os
+
+PARTS = [
+    "p01_setup_and_errors",
+    "p02_vault_session_and_model_choice",
+    "p03_wifi_access_and_zip_safety",
+    "p04_documents_word_and_database",
+    "p05_references_and_stats_database",
+    "p06_ocr_and_pdf_reading",
+    "p07_pdf_review_and_monthly_stats",
+    "p08_promotion_reports",
+    "p09_correspondence",
+    "p10_legal_library_a",
+    "p11_assistant",
+    "p11_drafting_memory",
+    "p11_legal_library_b_and_templates",
+    "p11_numeric_checks",
+    "p11_project_review",
+    "p13_inspection_records",
+    "p14_promotion_law_layer",
+    "p15_memo_documents",
+    "p12_templates_list_and_static_serving"
+]
+
+_PARTS_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "jias_parts")
+for _part in PARTS:
+    _path = _os.path.join(_PARTS_DIR, _part + ".py")
+    with open(_path, encoding="utf-8") as _f:
+        exec(compile(_f.read(), _path, "exec"), globals())

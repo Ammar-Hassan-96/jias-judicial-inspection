@@ -1,0 +1,225 @@
+"""Tests for the Phase 1-3 upgrade: scan flow, reversed Arabic, big files, key storage."""
+import os
+if os.name != 'nt':
+    os.environ.setdefault('JIAS_KEY_STORAGE', 'file')
+import importlib.util
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import fitz
+from PIL import Image, ImageDraw, ImageFont, features
+
+HERE = Path(__file__).resolve().parent
+SOURCE = "حضر الموظف إلى التحقيق وأنكر التهمة المنسوبة إليه وطلب الاطلاع على أصل الطلب."
+ARABIC_FONTS = ["/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+                "C:/Windows/Fonts/arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+
+
+def _font(size):
+    for path in ARABIC_FONTS:
+        if os.path.isfile(path):
+            return ImageFont.truetype(path, size)
+    raise unittest.SkipTest("no Arabic-capable font available")
+
+
+def _scan_png(text=SOURCE):
+    img = Image.new("RGB", (1654, 600), "white")
+    draw = ImageDraw.Draw(img)
+    draw.text((1600, 250), text, font=_font(54), fill="black", anchor="rm",
+              direction="rtl" if features.check("raqm") else None)
+    out = io.BytesIO(); img.save(out, "PNG"); return out.getvalue()
+
+
+def setUpModule():
+    global main, vault
+    vault = tempfile.TemporaryDirectory(prefix="jias_up_test_")
+    unittest.addModuleCleanup(vault.cleanup)
+    spec = importlib.util.spec_from_file_location("jias_upgrade_app", HERE / "main.py")
+    main = importlib.util.module_from_spec(spec)
+    with patch.dict(os.environ, {"JIAS_DATA_DIR": vault.name}):
+        spec.loader.exec_module(main)
+
+
+class ScanFlowTests(unittest.TestCase):
+    def _scan_pdf(self):
+        doc = fitz.open(); page = doc.new_page(width=595, height=300)
+        page.insert_image(page.rect, stream=_scan_png()); return doc.tobytes()
+
+    def test_scanned_page_passes_automatically_when_ocr_is_confident(self):
+        data = self._scan_pdf()
+        scan = main._scan_pdf_pages(data)
+        self.assertTrue(scan["candidates"], "a scan is still a candidate for the review panel")
+        text, quality = main.extract_pdf_text_with_quality(data)
+        auto_ok = set(quality["ocr_pages"]) | set(quality["blank_pages"])
+        remaining = [r["page"] for r in scan["candidates"] if r["page"] not in auto_ok]
+        self.assertEqual(remaining, [], "confident OCR pages must not wait for manual review")
+        self.assertIn("حضر الموظف", text)
+
+    def test_reversed_arabic_text_layer_is_detected(self):
+        self.assertTrue(main._arabic_text_looks_reversed(SOURCE[::-1]))
+        self.assertFalse(main._arabic_text_looks_reversed(SOURCE))
+        self.assertTrue(main._pdf_text_needs_ocr(SOURCE[::-1]))
+        self.assertFalse(main._pdf_text_needs_ocr(SOURCE))
+
+    def test_reversed_text_layer_is_replaced_by_ocr_of_the_visible_page(self):
+        doc = fitz.open(); page = doc.new_page(width=595, height=300)
+        page.insert_image(page.rect, stream=_scan_png())
+        page.insert_text((20, 20), SOURCE[::-1], fontsize=1, render_mode=3)  # invisible, reversed
+        text, quality = main.extract_pdf_text_with_quality(doc.tobytes())
+        self.assertIn("حضر الموظف", text)
+        self.assertIn(1, quality["ocr_pages"])
+
+
+class LimitTests(unittest.TestCase):
+    def test_limit_is_a_setting_and_default_is_1gb(self):
+        self.assertEqual(main.MAX_UPLOAD_MB, 1024)
+        self.assertGreater(main.MAX_UPLOAD_BYTES, 60 * 1024 * 1024)
+        self.assertGreater(main.PDF_MAX_PAGES, 500)
+
+    def test_oversized_upload_is_refused_before_reading(self):
+        import asyncio
+        from fastapi import UploadFile
+        spooled = tempfile.SpooledTemporaryFile()
+        spooled.write(b"x" * 2048); spooled.seek(0)
+        upload = UploadFile(file=spooled, filename="big.pdf")
+        with patch.object(main, "MAX_UPLOAD_BYTES", 1024), patch.object(main, "MAX_UPLOAD_MB", 0):
+            with self.assertRaises(main.HTTPException) as ctx:
+                asyncio.run(main.read_upload(upload))
+        self.assertEqual(ctx.exception.status_code, 413)
+
+    def test_upload_larger_than_old_60mb_limit_is_accepted(self):
+        import asyncio
+        from fastapi import UploadFile
+        spooled = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+        spooled.write(b"0" * (70 * 1024 * 1024)); spooled.seek(0)
+        data = asyncio.run(main.read_upload(UploadFile(file=spooled, filename="big.pdf")))
+        self.assertEqual(len(data), 70 * 1024 * 1024)
+
+    def test_not_enough_memory_gives_clear_refusal(self):
+        import asyncio
+        from fastapi import UploadFile
+        spooled = tempfile.SpooledTemporaryFile(); spooled.write(b"x" * 4096); spooled.seek(0)
+        with patch.object(main, "_available_ram_bytes", return_value=1000):
+            with self.assertRaises(main.HTTPException) as ctx:
+                asyncio.run(main.read_upload(UploadFile(file=spooled, filename="a.pdf")))
+        self.assertEqual(ctx.exception.status_code, 413)
+        self.assertIn("الذاكرة", ctx.exception.detail)
+
+
+class KeyStorageTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows uses DPAPI")
+    def test_file_key_mode_requires_explicit_opt_in(self):
+        import secure_database
+        with patch.dict(os.environ, {"JIAS_KEY_STORAGE": ""}):
+            with self.assertRaises(secure_database.VaultEncryptionError):
+                secure_database.protect_key(b"k" * 32)
+        with patch.dict(os.environ, {"JIAS_KEY_STORAGE": "file"}):
+            blob = secure_database.protect_key(b"k" * 32)
+            self.assertEqual(secure_database.unprotect_key(blob), b"k" * 32)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class SupportTests(unittest.TestCase):
+    def test_unexpected_error_gives_plain_arabic_message_and_logs_no_client_text(self):
+        from fastapi.testclient import TestClient
+        def boom():
+            raise ValueError("SECRET-CLIENT-TEXT")
+        main.app.add_api_route("/api/_test_boom", boom, methods=["GET"])
+        main.app.router.routes.insert(0, main.app.router.routes.pop())  # before the catch-all static route
+        token = main.new_session_token()
+        client = TestClient(main.app, raise_server_exceptions=False)
+        r = client.get("/api/_test_boom", headers={"X-Vault-Token": token})
+        self.assertEqual(r.status_code, 500)
+        self.assertIn("حدث خطأ غير متوقع", r.json()["detail"])
+        log = (Path(main.DATA_DIR) / "jias-errors.log").read_text(encoding="utf-8")
+        self.assertIn("ValueError", log)
+        self.assertNotIn("SECRET-CLIENT-TEXT", log)
+
+    def test_index_html_is_well_nested(self):
+        from html.parser import HTMLParser
+        void = {"meta", "link", "img", "input", "br", "hr", "source"}
+        class P(HTMLParser):
+            def __init__(s): super().__init__(); s.st = []; s.bad = 0
+            def handle_starttag(s, t, a):
+                if t not in void: s.st.append(t)
+            def handle_endtag(s, t):
+                if t in void: return
+                if s.st and s.st[-1] == t: s.st.pop()
+                else: s.bad += 1
+        p = P(); p.feed((HERE / "index.html").read_text(encoding="utf-8"))
+        self.assertEqual((p.bad, p.st), (0, []), "every section must live inside the main screen")
+
+    def test_friendly_reasons_are_arabic(self):
+        self.assertIn("Ollama", main._REASON_AR["connection"])
+
+
+class LanAccessTests(unittest.TestCase):
+    def _client(self, host):
+        from fastapi.testclient import TestClient
+        return TestClient(main.app, client=(host, 50000), raise_server_exceptions=False)
+
+    def test_lan_off_by_default_remote_device_is_refused(self):
+        os.environ.pop("JIAS_LAN", None)
+        r = self._client("192.168.1.20").get("/api/vault/status")
+        self.assertEqual(r.status_code, 403)
+
+    def test_pairing_flow_code_is_one_use_and_rate_limited(self):
+        with patch.dict(os.environ, {"JIAS_LAN": "1"}):
+            local, phone = self._client("127.0.0.1"), self._client("192.168.1.20")
+            self.assertEqual(phone.get("/api/vault/status").status_code, 403)          # not paired yet
+            self.assertEqual(phone.post("/api/lan/new-code").status_code, 403)         # remote cannot ask for a code
+            token = main.new_session_token()
+            code = local.post("/api/lan/new-code", headers={"X-Vault-Token": token}).json()["code"]
+            self.assertEqual(len(code), 8)
+            bad = phone.post("/api/lan/pair", json={"code": "00000000" if code != "00000000" else "11111111", "device_name": "x"})
+            self.assertEqual(bad.status_code, 401)
+            ok = phone.post("/api/lan/pair", json={"code": code, "device_name": "Tablet"})
+            self.assertEqual(ok.status_code, 200)
+            dev = ok.json()["device_token"]
+            self.assertEqual(phone.post("/api/lan/pair", json={"code": code, "device_name": "again"}).status_code, 401)  # one use
+            self.assertEqual(phone.get("/api/vault/status", headers={"X-Device-Token": dev}).status_code, 200)
+            self.assertEqual(phone.get("/api/items", headers={"X-Device-Token": dev}).status_code, 401)  # still needs vault login
+            self.assertNotIn(dev, (Path(main.DATA_DIR) / "lan" / "devices.json").read_text())       # stored hashed
+            did = local.get("/api/lan/devices", headers={"X-Vault-Token": token}).json()["devices"][0]["id"]
+            local.delete(f"/api/lan/devices/{did}", headers={"X-Vault-Token": token})
+            self.assertEqual(phone.get("/api/vault/status", headers={"X-Device-Token": dev}).status_code, 403)  # revoked
+            for _ in range(5):
+                phone.post("/api/lan/pair", json={"code": "123", "device_name": "x"})
+            self.assertEqual(phone.post("/api/lan/pair", json={"code": "123", "device_name": "x"}).status_code, 429)
+            main.PAIRING._locked_until = 0.0
+
+    def test_certificate_is_created_with_openssl(self):
+        import shutil
+        if not shutil.which("openssl"):
+            self.skipTest("openssl not installed")
+        import lan_access
+        with tempfile.TemporaryDirectory() as d:
+            cert, key = lan_access.ensure_certificate(d)
+            self.assertTrue(cert.read_text().startswith("-----BEGIN CERTIFICATE"))
+            self.assertTrue(key.exists())
+
+
+class ModuleSplitTests(unittest.TestCase):
+    def test_split_scripts_are_served_and_referenced(self):
+        from fastapi.testclient import TestClient
+        c = TestClient(main.app)
+        html = (HERE / "index.html").read_text(encoding="utf-8")
+        for name in ("toast", "categories", "a11y", "lan-pairing"):
+            self.assertIn(f'src="js/{name}.js"', html)
+            self.assertEqual(c.get(f"/js/{name}.js").status_code, 200, name)
+        self.assertEqual(c.get("/js/../main.py").status_code, 404)
+
+    def test_support_module_timeout_compat(self):
+        import asyncio, jias_support
+        async def run():
+            with self.assertRaises(asyncio.TimeoutError):
+                async with jias_support._AsyncTimeoutCompat(0.05):
+                    await asyncio.sleep(1)
+        asyncio.run(run())

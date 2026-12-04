@@ -1,0 +1,80 @@
+"""نقطة تشغيل نسخة الملف الواحد (.exe).
+
+هذا الملف لا يغيّر منطق البرنامج. وظيفته شيئان فقط:
+1) أن يجد Tesseract وOllama إن كانا موضوعين بجوار ملف التشغيل.
+2) أن يشغّل الخادم المحلي ويفتح المتصفح، كما يفعل run.bat.
+
+نسخة الملف الواحد لا تحتاج Python على الجهاز، لكنها تحتاج Tesseract-OCR
+لقراءة الصفحات الممسوحة، وOllama للتحليل التوليدي، إن أردت هاتين الوظيفتين.
+"""
+import os
+import subprocess
+import sys
+import urllib.request
+
+OLLAMA_URL = "http://127.0.0.1:11434/api/tags"
+
+
+def _base_dir() -> str:
+    """مجلد ملف التشغيل نفسه (بجواره Tesseract وOllama)."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _add_to_path(folder: str) -> None:
+    current = os.environ.get("PATH", "")
+    if folder not in current.split(os.pathsep):
+        os.environ["PATH"] = folder + os.pathsep + current
+
+
+def _prepare_tesseract(base: str) -> None:
+    exe = os.path.join(base, "Tesseract-OCR", "tesseract.exe")
+    if not os.path.exists(exe):
+        return
+    folder = os.path.dirname(exe)
+    os.environ.setdefault("TESSERACT_CMD", exe)
+    os.environ.setdefault("TESSDATA_PREFIX", os.path.join(folder, "tessdata"))
+    _add_to_path(folder)
+
+
+def _ollama_running() -> bool:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(OLLAMA_URL, timeout=1):
+            return True
+    except Exception:
+        return False
+
+
+def _prepare_ollama(base: str) -> None:
+    exe = os.path.join(base, "ollama", "ollama.exe")
+    if not os.path.exists(exe):
+        return
+    folder = os.path.dirname(exe)
+    os.environ.setdefault("OLLAMA_MODELS", os.path.join(folder, "models"))
+    os.environ.setdefault("OLLAMA_HOST", "127.0.0.1:11434")
+    _add_to_path(folder)
+    if _ollama_running():
+        return
+    try:
+        subprocess.Popen(
+            [exe, "serve"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception:
+        print("تعذّر تشغيل Ollama تلقائيًا. شغّله من قائمة ابدأ قبل التحليل التوليدي.")
+
+
+def main() -> None:
+    base = _base_dir()
+    _prepare_tesseract(base)
+    _prepare_ollama(base)
+    import start_local
+    start_local.main()
+
+
+if __name__ == "__main__":
+    main()

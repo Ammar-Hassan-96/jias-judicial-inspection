@@ -1,0 +1,1677 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>المرجع في التفتيش القضائي</title>
+    <link rel="icon" type="image/png" href="icon-192.png">
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#0f3d3e">
+    <link rel="apple-touch-icon" href="icon-192.png">
+    <link rel="stylesheet" href="fonts/fonts.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <!-- شريط التنقل لشاشة إدخال كلمة المرور -->
+    <nav class="navbar">
+        <div class="nav-brand">
+            <div class="icon-box">
+                <img src="icon-512.png" alt="أيقونة المرجع القضائي">
+            </div>
+            <span>المرجع في التفتيش القضائي</span>
+        </div>
+        <div class="nav-action">
+            <button id="install-vault-btn" type="button">تثبيت التطبيق</button>
+        </div>
+    </nav>
+
+    <!-- قسم الخزنة (شاشة كلمة المرور) -->
+    <main class="vault-wrapper">
+        <div class="vault-card">
+            
+            <!-- الجزء الأيمن: الخلفية البترولي والنص التعريفي -->
+            <div class="vault-banner">
+                <div class="banner-content">
+                    <div class="gold-line"></div>
+                    <h1>المرجع في<br>التفتيش القضائي</h1>
+                    <p>الفهرس للوصول إلى أقسام المنظومة<br>ومتابعة العمل.</p>
+                </div>
+                <div class="banner-lines"></div>
+            </div>
+
+            <!-- الجزء الأيسر: نموذج كلمة المرور -->
+            <div class="vault-form-side">
+                <div class="form-container">
+                    <div class="section-symbol">§</div>
+                    <h2 id="vault-title">فتح خزنة التفتيش</h2>
+                    <p id="vault-subtitle">أدخل كلمة مرور الخزنة الخاصة بك.</p>
+
+                    <form id="vault-form">
+                        <div class="input-group">
+                            <label for="password-input" id="pass-label">كلمة مرور الخزنة</label>
+                            <input type="password" id="password-input" autocomplete="current-password" required>
+                        </div>
+
+                        <!-- حقل تأكيد كلمة السر (يظهر في أول استخدام فقط) -->
+                        <div class="input-group" id="confirm-group" style="display: none;">
+                            <label for="confirm-input">تأكيد كلمة المرور</label>
+                            <input type="password" id="confirm-input">
+                        </div>
+
+                        <p id="error-msg" class="error-text"></p>
+
+                        <button type="submit" id="vault-btn">فتح الخزنة</button>
+                    </form>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- ================= الصفحة الرئيسية (تظهر بعد فتح الخزنة) ================= -->
+    <div id="main-screen" style="display: none;">
+        
+        <!-- شريط التنقل العلوي للصفحة الرئيسية -->
+        <nav class="navbar">
+            <div class="nav-right-group">
+                <button id="menu-btn" class="menu-toggle-btn" aria-label="فتح القائمة">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </button>
+                <div class="nav-brand">
+                    <div class="icon-box">
+                        <img src="icon-192.png" alt="أيقونة الموقع">
+                    </div>
+                    <span>المرجع في التفتيش القضائي</span>
+                </div>
+            </div>
+
+            <div class="nav-action">
+                <button id="law-alert-badge" class="law-alert-badge" type="button" hidden
+                        title="تنبيهات المهل القانونية المستحقة">تنبيهات متأخرة: 0</button>
+                <button id="lock-btn">قفل الخزنة</button>
+                <button id="install-app-btn">تثبيت التطبيق</button>
+            </div>
+        </nav>
+
+        <!-- القائمة الجانبية (Sidebar) -->
+        <aside id="sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <h3>أقسام المنظومة</h3>
+                <button id="close-sidebar" class="close-btn">×</button>
+            </div>
+            <ul class="sidebar-menu">
+                <li><a href="#" data-target="section-search" class="active-link">بحث</a></li>
+                <li><a href="#" data-target="section-inspections">الفحوص</a></li>
+                <li><a href="#" data-target="section-monthly-stats">الإحصائيات الشهرية</a></li>
+                <li><a href="#" data-target="section-annual-promotions">تقارير الترقيات السنوية</a></li>
+                <li><a href="#" data-target="section-libraries-requests">المكاتبات والطلبات</a></li>
+                <li><a href="#" data-target="section-memos">المذكرات</a></li>
+                <li><a href="#" data-target="section-legal-library">المكتبة القانونية</a></li>
+                <li><a href="#" data-target="section-guidelines-models">النماذج الاسترشادية</a></li>
+            </ul>
+        </aside>
+
+        <!-- طبقة التعتيم الخلفية -->
+        <div id="overlay" class="overlay"></div>
+
+        <!-- محتوى الصفحة -->
+        <main class="main-content">
+
+           <!-- قسم البحث (يظهر افتراضياً عند فتح الخزنة) -->
+            <section id="section-search" class="app-section">
+                <div class="search-main-content" style="width: 100%; max-width: 900px;">
+                    <h1 class="page-main-title">بحث في المنظومة</h1>
+
+                    <section class="system-status-card" aria-labelledby="system-status-title">
+                        <div class="system-status-header">
+                            <div>
+                                <h2 id="system-status-title">جاهزية التشغيل المحلي</h2>
+                                <p>حالة الخزنة وفاحص OCR ومحرك التحليل على هذا الجهاز.</p>
+                            </div>
+                            <button type="button" id="refresh-system-status" class="btn-secondary-outline">تحديث الحالة</button>
+                        </div>
+                        <div id="system-health-status" class="system-health-grid" role="status" aria-live="polite">
+                            جارٍ التحقق من مكونات التشغيل…
+                        </div>
+                    </section>
+
+                    <section class="system-status-card" aria-labelledby="change-password-title">
+                        <div class="system-status-header">
+                            <div>
+                                <h2 id="change-password-title">تغيير كلمة مرور الدخول</h2>
+                                <p>اكتب الكلمة الحالية ثم الجديدة مرتين. الحالات والملفات والمكتبة لا تتأثر. يعمل من الحاسوب ومن الهاتف.</p>
+                            </div>
+                        </div>
+                        <form id="change-password-form" class="password-change-form" autocomplete="off" novalidate>
+                            <label for="cp-current">كلمة المرور الحالية
+                                <input type="password" id="cp-current" name="current_password" autocomplete="current-password" required>
+                            </label>
+                            <label for="cp-new">كلمة المرور الجديدة (10 أحرف على الأقل)
+                                <input type="password" id="cp-new" name="new_password" autocomplete="new-password" required>
+                            </label>
+                            <label for="cp-confirm">تأكيد كلمة المرور الجديدة
+                                <input type="password" id="cp-confirm" name="confirm_password" autocomplete="new-password" required>
+                            </label>
+                            <div class="password-change-actions">
+                                <button type="submit" class="btn-primary-action" id="cp-submit">تغيير كلمة المرور</button>
+                                <span id="cp-message" role="status" aria-live="polite"></span>
+                            </div>
+                        </form>
+                    </section>
+
+                    <div class="search-card">
+                        <div class="search-card-header">
+                            <h3>بحث شامل (فحوص، إحصائيات، تقارير ترقية، مكاتبات)</h3>
+                            <span class="search-subtitle-top">عبارة البحث</span>
+                        </div>
+                        <div class="search-input-wrapper">
+                            <input type="text" placeholder="اكتب رقم الفحص، اسم العضو، الشهر، أو نوع العمل..." id="search-query-input">
+                            <div class="search-buttons-group">
+                                <button class="btn-search-action" id="search-btn">بحث</button>
+                                <button class="btn-clear-action" id="clear-btn">مسح</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- حاوية نتائج البحث (تتغير ديناميكياً) -->
+                    <div id="search-results-container" class="info-card center-card">
+                        <div class="empty-search-icon">🔍</div>
+                        <h3>لم تُجرَ عملية بحث بعد</h3>
+                        <p>اكتب رقم الفحص، اسم العضو، الشهر، أو نوع المستند، ثم اضغط بحث.</p>
+                        <button class="btn-start-search" id="focus-search-btn">ابدأ البحث</button>
+                    </div>
+
+                    <!-- قائمة كافة ملفات العمل المحفوظة مسبقاً -->
+                    <div class="info-card">
+                        <h3 class="section-title-right">ملفات العمل المحفوظة في المنظومة</h3>
+                        <p class="section-desc-right">جميع الفحوص، الإحصائيات، تقارير الترقيات، والمكاتبات المحفوظة.</p>
+                        <div id="saved-files-list" class="empty-files-msg">جاري تحميل الملفات المحفوظة...</div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- قسم الفحوص -->
+<section id="section-inspections" class="app-section" style="display: none;">
+    <div class="inspections-main-container">
+        <h1 class="page-main-title">الفحوص</h1>
+        <section class="inspection-card" id="inspection-records-card">
+            <div class="inspection-card-header">
+                <div>
+                    <h3>الفحوص المحفوظة</h3>
+                    <p class="inspection-subtitle">كل فحص تحفظه يظهر هنا بكل تبويباته: التحليل والمعاينة والمسودة. اضغط «فتح» لترجع القضية كما تركتها.</p>
+                </div>
+                <button type="button" id="inspection-records-refresh" class="btn-secondary-outline">تحديث القائمة</button>
+            </div>
+            <div id="inspection-records-list" class="empty-files-msg">جارٍ تحميل الفحوص المحفوظة…</div>
+        </section>
+        <div class="inspection-card">
+            <div class="inspection-card-header">
+                <h3>الفحوص</h3>
+                <span class="inspection-subtitle">اختر نوع الفحص / الفرع</span>
+            </div>
+
+            <!-- اختيار نوع الفحص -->
+            <div class="inspection-action-row">
+                <button class="btn-clear-action" id="inspection-clear-btn">مسح الحقول</button>
+                <div class="select-wrapper">
+                    <select id="branch-select">
+                        <option value="فحص فني (شكوى)">فحص فني (شكوى)</option>
+                        <option value="فحص مسلكي (شكوى)">فحص مسلكي (شكوى)</option>
+                        <option value="فحص فني ومسلكي معاً">فحص فني ومسلكي معاً</option>
+                        <option value="فحص فني لقضية منتهية">فحص فني لقضية منتهية</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- أزرار التبويب الأربعة -->
+            <div class="inspection-tabs-group">
+                <button class="tab-btn active-tab" data-tab="tab-deposit">إيداع مستند أو كتابة البيان لهذا القسم</button>
+                <button class="tab-btn" data-tab="tab-analysis">التحليل الموضوعي والإجرائي</button>
+                <button class="tab-btn" data-tab="tab-preview">معاينة المستند</button>
+                <button class="tab-btn" data-tab="tab-draft">إعداد مشروع الصياغة للمراجعة</button>
+            </div>
+
+            <!-- 1. التبويب الأول: إيداع الملف أو كتابة البيان -->
+            <div id="tab-deposit" class="tab-pane active-pane">
+                <div class="form-grid-2">
+                    <div class="input-group">
+                        <label>رقم الفحص / الشكوى / القضية</label>
+                        <input type="text" id="insp-ref-no" placeholder="مثال: شكوى رقم 452 لسنة 2026">
+                    </div>
+                    <div class="input-group">
+                        <label>موضوع الفحص / اسم العضو أو النيابة</label>
+                        <input type="text" id="insp-title" placeholder="مثال: فحص أعمال السيد الأستاذ/ ... بنيابة ...">
+                    </div>
+                    <div class="input-group">
+                        <label>تاريخ الواقعة / التصرف (لتطبيق النصوص السارية وقتها)</label>
+                        <input type="date" id="insp-incident-date">
+                    </div>
+                </div>
+
+                <div class="upload-box" id="insp-drop-zone">
+                    <input type="file" id="insp-file-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" hidden>
+                    <p>📄 اسحب ملف الشكوى أو القضية المنتهية هنا (PDF / DOCX) أو <button type="button" id="browse-insp-file" class="link-btn">اختر ملفاً من جهازك</button></p>
+                    <span id="selected-file-name" class="file-badge">لم يتم اختيار ملف بعد</span>
+                </div>
+
+                <section id="pdf-review-panel" class="pdf-review-panel" hidden aria-labelledby="pdf-review-heading">
+                    <div class="pdf-review-heading-row">
+                        <div>
+                            <h3 id="pdf-review-heading">معالجة الصفحات المتعثرة</h3>
+                            <p>يُنشأ العرض محليًا من PDF. ترشيح الصفحة آليًا مجرد اقتراح، ولا يُدمج أي OCR أو تصحيح يدوي في الفحص قبل تأكيدك. الصفحة الخضراء قرأها قارئان مستقلان واتفقا على كل رقم فيها وبلا جداول؛ عند تفعيل مفتاح الاعتماد التلقائي تُعتمد الخضراء فور قراءتها، ويبقى زر «إعادة الصفحة للمراجعة» يتراجع عن أي صفحة في أي وقت.</p>
+                        </div>
+                        <span id="pdf-review-file-badge" class="file-badge">لم يبدأ فحص PDF</span>
+                    </div>
+                    <div id="pdf-review-status" class="pdf-review-status" role="status" aria-live="polite">اختر ملف PDF لعرض الصفحات المرشحة.</div>
+                    <div id="pdf-review-candidates" class="pdf-review-candidates"></div>
+                    <div class="pdf-review-workspace">
+                        <div class="pdf-review-image-column">
+                            <div class="pdf-review-controls">
+                                <label>الصفحة
+                                    <select id="pdf-review-page-select" disabled></select>
+                                </label>
+                                <label>دقة الصورة
+                                    <select id="pdf-review-dpi" disabled>
+                                        <option value="240">240 DPI</option>
+                                        <option value="300">300 DPI</option>
+                                        <option value="360">360 DPI — أعلى للصفحات الصغيرة</option>
+                                        <option value="180" selected>180 DPI — افتراضية للقراءة (الأدق للعربية)</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div class="pdf-image-tools">
+                                <button type="button" id="pdf-review-zoom-in" disabled>تكبير</button>
+                                <button type="button" id="pdf-review-zoom-out" disabled>تصغير</button>
+                                <button type="button" id="pdf-review-rotate" disabled>تدوير 90°</button>
+                                <button type="button" id="pdf-review-crop-toggle" disabled>تحديد قص</button>
+                                <button type="button" id="pdf-review-crop-reset" disabled>إلغاء القص</button>
+                                <button type="button" id="pdf-review-reset" disabled>إعادة ضبط الصورة</button>
+                            </div>
+                            <label class="pdf-review-slider">تحسين التباين <input id="pdf-review-contrast" type="range" min="70" max="190" value="100" disabled><output id="pdf-review-contrast-value">100%</output></label>
+                            <label class="pdf-review-slider">إزالة الميل <input id="pdf-review-deskew" type="range" min="-7" max="7" step="0.5" value="0" disabled><output id="pdf-review-deskew-value">0°</output></label>
+                            <div id="pdf-image-viewport" class="pdf-image-viewport" aria-label="معاينة صورة الصفحة">
+                                <div id="pdf-image-stage" class="pdf-image-stage" hidden>
+                                    <canvas id="pdf-page-canvas"></canvas>
+                                    <canvas id="pdf-crop-canvas" aria-label="اسحب لتحديد منطقة القص"></canvas>
+                                </div>
+                                <div id="pdf-image-placeholder">اختر صفحة لعرضها كصورة محلية.</div>
+                            </div>
+                        </div>
+                        <div class="pdf-review-text-column">
+                            <label for="pdf-review-text">النص المقترح/المصحح — المصدر: <span id="pdf-review-source-label">—</span></label>
+                            <textarea id="pdf-review-text" rows="18" disabled placeholder="استخدم OCR العربي المحلي أو اكتب النص بعد مقابلة صورة الصفحة. ضع [غير مقروء] مكان ما لا يمكن تمييزه."></textarea>
+                            <div class="pdf-review-actions">
+                                <button type="button" id="pdf-review-ocr" class="btn-secondary-outline" disabled>OCR عربي محلي للصورة المعروضة</button>
+                                <button type="button" id="pdf-review-vision" class="btn-secondary-outline" disabled title="سيتاح فقط إذا أكد Ollama المحلي دعم الصور">قراءة بالنموذج البصري المحلي</button>
+                                <button type="button" id="pdf-review-confirm-native" class="btn-secondary-outline" disabled>تأكيد النص الرقمي الظاهر</button>
+                                <button type="button" id="pdf-review-approve" class="btn-primary-action" disabled>اعتماد النص لهذه الصفحة</button>
+                                <button type="button" id="pdf-review-reset-decision" class="btn-secondary-outline" disabled>إعادة الصفحة للمراجعة</button>
+                                <button type="button" id="pdf-review-skip" class="btn-clear-action" disabled>استبعاد الصفحات المحددة وحجب المسودة</button>
+                                <button type="button" id="pdf-review-approve-green" class="btn-primary-action" disabled>اعتماد كل الصفحات الجاهزة (الخضراء)</button>
+                                <button type="button" id="pdf-review-approve-yellow" class="btn-primary-action" disabled>اعتماد كل الصفحات الصفراء بعد مراجعتي</button>
+                                <label class="pdf-review-slider" style="align-items:center;gap:6px"><input type="checkbox" id="pdf-review-auto-green"> اعتماد الصفحات الخضراء تلقائيًا فور قراءتها (الخضراء فقط: قراءتان متفقتان على كل رقم وبلا جداول)</label>
+                                <button type="button" id="pdf-review-auto-cancel" class="btn-secondary-outline" disabled>إيقاف القراءة التلقائية</button>
+                            </div>
+                            <small id="pdf-review-decision-note">تحديد الصفحات لا يغيّر قرارها. طابق النص والصورة، ثم أكد النص الرقمي أو صححه واعتمده؛ تخطي الصفحة يستبعدها ويحجب المسودة الشاملة. كل قرار مربوط باسم الملف ورقم الصفحة.</small>
+                        </div>
+                    </div>
+                </section>
+
+                <div class="input-group" style="margin-top: 15px;">
+                    <label>أو اكتب / الصق وقائع الشكوى وبيانات القضية مباشرة:</label>
+                    <textarea id="insp-raw-text" rows="7" placeholder="تُكتب هنا وقائع الشكوى، وتواريخ الإجراءات، ومجريات التحقيق..."></textarea>
+                </div>
+
+                <div id="inspection-progress" hidden role="status" style="padding:12px;background:#edf3f4;border-radius:8px;margin:12px 0">
+                    <label id="inspection-progress-label">بدء الفحص</label>
+                    <progress id="inspection-progress-bar" max="9" value="0" style="width:100%"></progress>
+                    <small>نسبة مراحل المعالجة المنتهية، وليست نسبة صحة التحليل.</small>
+                </div>
+                <label style="display:block;margin:10px 0"><input type="checkbox" id="inspection-diagnostic-raw"> تشخيص متقدم للنصوص الاصطناعية فقط: عرض الردود الخام المرفوضة مؤقتًا دون حفظ تلقائي</label>
+                <div id="inspection-run-blocker" class="run-blocker" hidden role="status" aria-live="polite"></div>
+                <button type="button" id="run-analysis-btn" class="btn-primary-action">
+                    ⚙️ بدء الفحص والتحليل وفق التعليمات القضائية
+                </button>
+            </div>
+
+            <!-- 2. التبويب الثاني: التحليل الموضوعي والإجرائي والمآخذ -->
+            <div id="tab-analysis" class="tab-pane" style="display: none;">
+                <div id="inspection-notices" class="inspection-notices"></div>
+                <div id="analysis-empty-banner" class="tab-guide">
+                    <h4>لا يوجد تحليل بعد لهذه القضية</h4>
+                    <ol>
+                        <li>في التبويب الأول: أودع ملف القضية (PDF أو Word) أو الصق الوقائع.</li>
+                        <li>إن ظهرت صفحات حمراء في لوحة «معالجة الصفحات المتعثرة»: اعتمد نصها بعد مقابلتها بالصورة، أو استبعدها صراحةً.</li>
+                        <li>اضغط «بدء الفحص والتحليل وفق التعليمات القضائية»، وستمتلئ هنا ثلاثة أقسام: الإجرائي، الموضوعي، والمآخذ.</li>
+                    </ol>
+                    <button type="button" class="btn-primary-action" data-go-tab="tab-deposit">اذهب إلى تبويب الإيداع</button>
+                </div>
+                <div class="analysis-result-box">
+                    <div class="analysis-block" id="inspection-phase2-details" hidden>
+                        <h4>البيان الفني للفحص — المرحلة الثالثة المتقدمة 3.2 (تجريبية)</h4>
+                        <div id="inspection-phase2-ledger" style="overflow-x:auto"></div>
+                    </div>
+                    <div class="analysis-block">
+                        <h4>⚖️ أولاً: التحليل الإجرائي (وفق التعليمات القضائية للنيابة الإدارية)</h4>
+                        <div id="procedural-analysis-output" class="output-content">لم يتم إجراء التحليل بعد.</div>
+                    </div>
+                    <div class="analysis-block">
+                        <h4>📋 ثانياً: التحليل الموضوعي ووجه المخالفة</h4>
+                        <div id="substantive-analysis-output" class="output-content">لم يتم إجراء التحليل بعد.</div>
+                    </div>
+                    <div class="analysis-block warning-block">
+                        <h4>⚠️ ثالثاً: المآخذ المحتملة والمراجع المسترجعة للتحقق</h4>
+                        <div id="observations-output" class="output-content">لم يتم إجراء التحليل بعد.</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3. التبويب الثالث: معاينة المستند الأصلي المستخرج -->
+            <div id="tab-preview" class="tab-pane" style="display: none;">
+                <div id="preview-empty-banner" class="tab-guide">
+                    <h4>لا يوجد نص معروض بعد</h4>
+                    <p>هذه المعاينة تعرض النص كما قرأه البرنامج من ملفك، صفحة بصفحة، قبل أي تحليل. أودع ملفًا في التبويب الأول ليظهر هنا فور قراءته.</p>
+                    <button type="button" class="btn-primary-action" data-go-tab="tab-deposit">اذهب إلى تبويب الإيداع</button>
+                </div>
+                <h4>معاينة النص الكامل للمستند المودع</h4>
+                <div id="extracted-doc-preview" class="preview-box">لا يوجد مستند مرفوع حالياً للمعاينة.</div>
+            </div>
+
+            <!-- 4. التبويب الرابع: مشروع مذكرة الفحص (قابلة للتعديل والحفظ) -->
+            <div id="tab-draft" class="tab-pane" style="display: none;">
+                <div id="draft-empty-banner" class="tab-guide">
+                    <h4>لا توجد مسودة بعد</h4>
+                    <p>المسودة تُكتب من نتيجة الفحص، فتظهر بعد «بدء الفحص والتحليل». وتبقى محجوبة إذا كانت هناك صفحات لم يُعتمد نصها، لأن المسودة الشاملة لا تُبنى على مصدر ناقص.</p>
+                    <button type="button" class="btn-primary-action" data-go-tab="tab-deposit">اذهب إلى تبويب الإيداع</button>
+                </div>
+                <div class="draft-header-bar">
+                    <h4>مشروع مذكرة الفحص والرأي القانوني المسبب (قابل للتعديل المباشر)</h4>
+                    <span class="badge-guide">مسودة تجريبية — تحتاج مراجعة الأصل</span>
+                </div>
+                <textarea id="final-memo-editor" rows="16" class="legal-editor" placeholder="ستظهر هنا مسودة المذكرة القضائية الرصينة متضمنة الوقائع، الفحص، المآخذ، والرأي القانوني المسبب..."></textarea>
+                <div style="margin:8px 0">
+                    <button type="button" id="project-review-btn" class="btn-primary-action">مراجعة المشروع بالذكاء الاصطناعي</button>
+                    <span style="font-size:.9em"> تعرض الملاحظات قبل الاعتماد. لا تعتمد المشروع ولا تثبت صحته.</span>
+                </div>
+                <div id="project-review-output" aria-live="polite"></div>
+                <details id="drafting-memory-panel" style="margin:10px 0">
+                    <summary><strong>الذاكرة الصياغية المحلية</strong> (أسلوب وتصحيحات عبارات فقط)</summary>
+                    <p style="font-size:.9em">تُحفظ عبارات الأسلوب فقط. لا تُحفظ وقائع ولا أسماء ولا أرقام ولا تواريخ، ولا يُعاد تدريب النموذج. تبقى على جهازك داخل الخزنة المشفرة.</p>
+                    <div>
+                        <input type="text" id="dm-before" placeholder="العبارة التي تصححها" maxlength="200">
+                        <input type="text" id="dm-after" placeholder="العبارة التي تعتمدها" maxlength="200">
+                        <button type="button" id="dm-add-replace">حفظ تصحيح</button>
+                    </div>
+                    <div>
+                        <input type="text" id="dm-style" placeholder="قاعدة أسلوب عامة، مثل: ابدأ الرأي بعبارة «يرى الفاحص»" maxlength="200" style="min-width:60%">
+                        <button type="button" id="dm-add-style">حفظ قاعدة أسلوب</button>
+                    </div>
+                    <div style="margin:6px 0">
+                        <button type="button" id="dm-apply">طبّق تفضيلاتي على المسودة</button>
+                        <button type="button" id="dm-suggest">اقترح تصحيحات من تعديلي على المسودة</button>
+                    </div>
+                    <div id="dm-message" aria-live="polite"></div>
+                    <div id="dm-suggestions"></div>
+                    <div id="dm-list"></div>
+                </details>
+                
+                <div class="draft-actions">
+                    <button type="button" id="save-insp-memo-btn" disabled class="btn-save-success">💾 حفظ مسودة الفحص التجريبية</button>
+                    <button type="button" id="export-word-btn" class="btn-secondary-outline">📥 تصدير كملف Word (.docx)</button>
+                    <button type="button" id="print-memo-btn" class="btn-secondary-outline">🖨 طباعة المسودة</button>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</section>
+
+            <!-- قسم الإحصائيات الشهرية -->
+<section id="section-monthly-stats" class="app-section" style="display: none;">
+    <div class="stats-main-container">
+        <h1 class="page-main-title">الإحصائيات الشهرية</h1>
+        <div class="stats-card">
+            <div class="stats-card-header" style="display: flex; justify-content: space-between; align-items: center;">
+                <h3>الإحصاء الشهري للنيابات وأفرع الدعوى المباشرة والمكاتب الفنية</h3>
+                <button class="btn-clear-action" id="stats-clear-all-btn" style="padding: 8px 18px; font-size: 13px;">مسح الكل</button>
+            </div>
+
+            <!-- الحقول الأساسية + خانة النسبة المستهدفة -->
+            <div class="stat-field-group">
+    <label>شهر وسنة الإحصاء</label>
+    <div class="input-with-clear" style="gap: 4px; padding-left: 6px;">
+        <button type="button" class="btn-sm-clear" id="clear-month-year-btn">مسح</button>
+        
+        <!-- قائمة الشهور -->
+        <select id="stat-month-select" class="stat-select" style="padding: 11px 6px;">
+            <option value="">الشهر...</option>
+            <option value="01">يناير (1)</option>
+            <option value="02">فبراير (2)</option>
+            <option value="03">مارس (3)</option>
+            <option value="04">أبريل (4)</option>
+            <option value="05">مايو (5)</option>
+            <option value="06">يونيو (6)</option>
+            <option value="07">يوليو (7)</option>
+            <option value="08">أغسطس (8)</option>
+            <option value="09">سبتمبر (9)</option>
+            <option value="10">أكتوبر (10)</option>
+            <option value="11">نوفمبر (11)</option>
+            <option value="12">ديسمبر (12)</option>
+        </select>
+
+        <!-- قائمة السنوات (تتولد تلقائياً من 2015 حتى 2040) -->
+        <select id="stat-year-select" class="stat-select" style="padding: 11px 6px; border-right: 1px solid #cbd5d8;">
+            <option value="">السنة...</option>
+        </select>
+
+        <!-- حقل مخفي يحمل القيمة المجمعة بصيغة YYYY-MM -->
+        <input type="hidden" id="stat-month" value="">
+    </div>
+</div>
+
+                <div class="stat-field-group">
+                    <label>الفرع / الجهة</label>
+                    <div class="input-with-clear">
+                        <button type="button" class="btn-sm-clear" onclick="document.getElementById('stat-branch').value=''">مسح</button>
+                        <select id="stat-branch" class="stat-select">
+                            <option value="نيابة إدارية">نيابة إدارية</option>
+                            <option value="فرع دعوى تأديبية">فرع دعوى تأديبية</option>
+                            <option value="مكتب فني">مكتب فني</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="stat-field-group">
+                    <label>اسم الجهة / النيابة</label>
+                    <div class="input-with-clear">
+                        <button type="button" class="btn-sm-clear" onclick="document.getElementById('stat-entity-name').value=''">مسح</button>
+                        <input type="text" id="stat-entity-name" placeholder="مثال: نيابة قسم أول / فرع الدعوى..." class="stat-input-date">
+                    </div>
+                </div>
+
+                <!-- خانة النسبة المستهدفة المضافة -->
+                <div class="stat-field-group">
+                    <label>النسبة المستهدفة (%)</label>
+                    <div class="input-with-clear">
+                        <button type="button" class="btn-sm-clear" onclick="document.getElementById('stat-target-rate').value='80'">مسح</button>
+                        <input type="number" id="stat-target-rate" value="80" min="1" max="100" step="0.5" placeholder="مثال: 80" class="stat-input-date">
+                    </div>
+                </div>
+            </div>
+
+            <!-- أزرار التبويب -->
+            <div class="stats-actions-row">
+                <button type="button" class="stat-tab-btn active-stat-tab" data-stat-tab="stat-pane-deposit">1. إيداع السند واستخلاص البيانات (OCR)</button>
+                <button type="button" class="stat-tab-btn" data-stat-tab="stat-pane-preview">2. الجداول المستخلصة والربط التاريخي</button>
+                <button type="button" class="stat-tab-btn" data-stat-tab="stat-pane-draft">3. التقرير والمكاتبة الرسمية (Word)</button>
+            </div>
+
+            <!-- التبويب 1: إيداع البيان الإحصائي -->
+            <div id="stat-pane-deposit" class="tab-pane active-pane">
+                <div class="upload-box" id="stat-drop-zone">
+                    <div id="stats-notices" class="inspection-notices"></div>
+                    <input type="file" id="stat-file-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" hidden>
+                    <p>📊 اسحب ملف البيان الإحصائي الشهري هنا (PDF ممسوح ضوئياً OCR / Word / صورة) أو 
+                        <button type="button" id="browse-stat-file" class="link-btn">اختر ملفاً من جهازك</button>
+                    </p>
+                    <span id="stat-selected-file-name" class="file-badge">لم يتم اختيار ملف بعد</span>
+                </div>
+
+                <div class="input-group" style="margin-top: 15px;">
+                    <label>أو الصق بيانات البيان الإحصائي وجداول الأعضاء مباشرة (اختياري):</label>
+                    <textarea id="stat-raw-text" rows="6" placeholder="يمكنك لصق نص الإحصائية هنا في حال عدم إرفاق ملف..."></textarea>
+                </div>
+
+                <button type="button" id="run-stat-analysis-btn" class="btn-primary-action">
+                    ⚙️ استخلاص البيانات وفحص الإحصائية ومقارنتها بالشهر السابق
+                </button>
+            </div>
+
+            <!-- التبويب 2: الجداول المستخلصة + الربط التاريخي + الانحرافات -->
+            <div id="stat-pane-preview" class="tab-pane" style="display: none;">
+                <!-- شريط الربط التاريخي والنموذج الاسترشادي المطابق -->
+                <div class="analysis-block warning-block" id="stat-historical-box">
+                    <h4>🕰️ أولاً: الربط التاريخي والمقارنة الزمنية بالشهر السابق</h4>
+                    <div id="stat-historical-output" class="output-content">لم يتم إجراء الفحص بعد.</div>
+                </div>
+
+                <div class="analysis-block" style="border-right-color: #16323c;">
+                    <h4>📑 ثانياً: النموذج الاسترشادي المنطبق تلقائياً (من قسم النماذج)</h4>
+                    <div id="stat-matched-model-output" class="output-content" style="font-weight: bold; color: #136872;">لم يتم التحديد بعد.</div>
+                </div>
+
+                <!-- جدول إحصاء الجهة العام -->
+                <div class="analysis-block">
+                    <h4>🏛️ ثالثاً: إحصاء الجهة العام (المحال، المنتهي، وتفصيلات المتبقي)</h4>
+                    <div class="table-responsive" id="stat-general-table-container">
+                        <p class="output-content">ستظهر هنا جداول الإحصاء العام مقسمة على (أعوام سابقة، العام الحالي، الإجمالي العام).</p>
+                    </div>
+                </div>
+
+                <!-- جدول بيانات السادة الأعضاء -->
+                <div class="analysis-block">
+                    <h4>⚖️ رابعاً: موقف السادة الأعضاء وقياس الانحراف عن النسبة المستهدفة (<span id="display-target-badge">80%</span>)</h4>
+                    <div class="table-responsive" id="stat-members-table-container">
+                        <p class="output-content">ستظهر هنا بيانات الأعضاء، الدرجة، تاريخ الالتحاق، القضايا، نسبة الإنجاز، الانحراف، والإجراء المقترح.</p>
+                    </div>
+                </div>
+                <!-- نتيجة التحقق البرمجي من الأرقام -->
+                <div class="analysis-block" style="border-right-color: #8a6d1a;">
+                    <h4>🧮 خامساً: التحقق البرمجي من الأرقام (إعادة حساب كاملة — النموذج لا يحسب)</h4>
+                    <div id="stat-verification-output" class="output-content">ستظهر هنا نتيجة إعادة حساب الإجماليات والنسب والفترات ورصد أي تعارض، بعد كل تحليل.</div>
+                </div>
+            </div>
+
+            <!-- التبويب 3: التقرير النهائي والمكاتبة الرسمية القابلة للتعديل والتصدير -->
+            <div id="stat-pane-draft" class="tab-pane" style="display: none;">
+                <div class="draft-header-bar">
+                    <h4>أولاً: تقرير نتيجة فحص الإحصائية (التحليل والرأي والتوصيات)</h4>
+                    <span class="badge-guide">قابل للتعديل المباشر</span>
+                </div>
+                <textarea id="stat-report-editor" rows="12" class="legal-editor" placeholder="سيظهر هنا تقرير نتيجة فحص الإحصائية متضمناً الجداول والتحليل والرأي والتوصيات..."></textarea>
+
+                <div class="draft-header-bar" style="margin-top: 25px;">
+                    <h4>ثانياً: المكاتبة الرسمية الموجهة لمدير النيابة أو الفرع (وفق النموذج الاسترشادي)</h4>
+                    <span class="badge-guide" id="stat-letter-template-badge">قالب مقترح للمراجعة</span>
+                </div>
+                <textarea id="stat-letter-editor" rows="12" class="legal-editor" placeholder="ستظهر هنا المكاتبة الرسمية جاهزة للطباعة والتصدير بصيغة Word..."></textarea>
+
+                <div class="draft-actions">
+                    <button type="button" id="save-stat-report-btn" class="btn-save-success">💾 اعتماد وحفظ التقرير والمكاتبة في السجل التاريخي</button>
+                    <button type="button" id="print-stat-btn" class="btn-secondary-outline">🖨 طباعة التقرير والمكاتبة</button>
+                    <button type="button" id="export-stat-word-btn" class="btn-secondary-outline">📥 تصدير المكاتبة بصيغة Word (.docx)</button>
+                    <button type="button" id="export-stat-report-word-btn" class="btn-secondary-outline">📄 تقرير الشهر كاملًا بصيغة Word (من السجل المحفوظ)</button>
+                </div>
+            </div>
+        </div>
+</section>
+
+           <!-- قسم تقارير الترقيات السنوية -->
+            <section id="section-annual-promotions" class="app-section" style="display: none;">
+                <div class="promotions-main-container" style="max-width: 1120px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px;">
+                        <h1 class="page-main-title" style="margin-bottom: 0;">تقارير الترقيات السنوية</h1>
+                        <div id="promo-workspace-status" class="workspace-badge" style="margin-bottom: 0;">
+                            لا توجد مساحة عمل مفتوحة حالياً
+                        </div>
+                    </div>
+
+                    <div class="promotions-card">
+                        <!-- الواجهة الرئيسية: الأزرار الثلاثة + اختيار تقرير قائم -->
+                        <div class="promo-main-toolbar">
+                            <button type="button" id="btn-promo-new" class="promo-primary-btn">
+                                1. تقرير جديد
+                            </button>
+                            <button type="button" id="btn-promo-deposit-sheets" class="promo-primary-btn">
+                                2. إيداع الكشوف
+                            </button>
+                            <button type="button" id="btn-promo-deposit-cases" class="promo-primary-btn">
+                                3. ملفات القضايا محل الفحص
+                            </button>
+
+                            <div class="promo-existing-selector">
+                                <select id="promo-existing-select">
+                                    <option value="">-- فتح تقرير ترقية قائم --</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- شريط مراحل العمل داخل مساحة العمل المفتوحة -->
+                        <div id="promo-workspace-nav" class="promotions-tabs-group" style="display: none; justify-content: flex-start; border-top: 1px solid #e1e8eb; padding-top: 18px; margin-top: 18px;">
+                            <button type="button" class="promo-step-btn active-promo-tab" data-step="promo-step-1">1. بيانات العضو والنموذج</button>
+                            <button type="button" class="promo-step-btn" data-step="promo-step-2">2. الكشوف وصدر التقرير</button>
+                            <button type="button" class="promo-step-btn" data-step="promo-step-3">3. القضايا محل الفحص</button>
+                            <button type="button" class="promo-step-btn" data-step="promo-step-4">4. فحص القضايا التفصيلي</button>
+                            <button type="button" class="promo-step-btn" data-step="promo-step-5">5. استخراج المآخذ</button>
+                            <button type="button" class="promo-step-btn" data-step="promo-step-6" id="tab-btn-project-report">6. مشروع التقرير</button>
+                            <button type="button" class="promo-step-btn" data-step="promo-step-7">7. المراجعة النهائية والإخراج</button>
+                        </div>
+
+                        <!-- رسالة ترحيبية عند عدم وجود مساحة عمل مفتوحة -->
+                        <div id="promo-empty-workspace-box" class="center-card" style="margin-top: 25px; background: #f9fbfb; border-radius: 10px; border: 1px dashed #cbd5d8;">
+                            <div class="empty-search-icon">📁</div>
+                            <h3>ابدأ بإنشاء تقرير ترقية جديد أو اختر تقريراً قائماً</h3>
+                            <p>ينشئ زر «تقرير جديد» مساحة عمل مستقلة لربط الكشوف وملفات القضايا محل الفحص والنتيجة النهائية.</p>
+                        </div>
+
+                        <!-- ================= المرحلة 1: إنشاء التقرير وإدخال بيانات العضو ================= -->
+                        <div id="promo-step-1" class="promo-step-pane" style="display: none;">
+                            <h3 class="promo-section-heading">1. بيانات العضو ونطاق فترة الفحص والنموذج المختار</h3>
+                            <div class="form-grid-2">
+                                <div class="input-group">
+                                    <label>اسم العضو *</label>
+                                    <input type="text" id="promo-member-name" placeholder="السيد الأستاذ / ...">
+                                </div>
+                                <div class="input-group">
+                                    <label>الدرجة الوظيفية *</label>
+                                    <input type="text" id="promo-member-rank" placeholder="مثال: وكيل نيابة من الفئة الممتازة / رئيس نيابة (ب)">
+                                </div>
+                                <div class="input-group">
+                                    <label>تقدير الكفاية الأخير (الدرجات الأربع في م78)</label>
+                                    <select id="promo-member-grade" class="stat-select">
+                                        <option value="">لم يُقدَّر بعد</option>
+                                        <option value="كفء">كفء</option>
+                                        <option value="فوق المتوسط">فوق المتوسط</option>
+                                        <option value="متوسط">متوسط</option>
+                                        <option value="أقل من المتوسط">أقل من المتوسط</option>
+                                    </select>
+                                </div>
+                                <div class="input-group">
+                                    <label>النيابة التي كان يعمل بها خلال فترة الفحص *</label>
+                                    <input type="text" id="promo-member-prosecution" placeholder="مثال: نيابة ... الإدارية">
+                                </div>
+                                <div class="input-group">
+                                    <label>عدد القضايا المطلوب فحصها (الافتراضي 6)</label>
+                                    <input type="number" id="promo-cases-quota" value="6" min="1" max="30">
+                                </div>
+                                <div class="input-group">
+                                    <label>بداية فترة الفحص *</label>
+                                    <input type="date" id="promo-period-start">
+                                </div>
+                                <div class="input-group">
+                                    <label>نهاية فترة الفحص *</label>
+                                    <input type="date" id="promo-period-end">
+                                </div>
+                            </div>
+
+                            <div class="input-group">
+                                    <label>نموذج التقرير السابق المودع للاختيار</label>
+                                <select id="promo-template-select" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 12px;">
+                                    <option value="">-- جارٍ تحميل النماذج المؤهلة للاختيار --</option>
+                                </select>
+                                <small style="color: #6c7a80; display: block; margin-top: 5px;">تُستخدم بقية نماذج التقارير المحفوظة في المنظومة للاستئناس بالأسلوب والصياغة القضائية.</small>
+                            </div>
+
+                            <div id="promo-member-conflict-alert" class="analysis-block warning-block" style="display: none; margin-top: 15px;"></div>
+
+                            <div style="display: flex; gap: 12px; margin-top: 20px;">
+                                <button type="button" id="btn-save-promo-workspace" class="btn-primary-action" style="margin-top: 0;">
+                                    💾 حفظ بيانات العضو وتهيئة مساحة العمل
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- ================= المرحلة 2: إيداع الكشوف وتفريغها وصدر التقرير ================= -->
+
+                        <!-- طبقة القانون: م49 الكفاية الممتازة، م79 سبب التخطي، م78-81 المهل -->
+                        <div id="promo-law-card" class="center-card" style="margin-top: 22px; text-align: right;">
+                            <h3 class="promo-section-heading" style="margin-top:0;">طبقة القانون — الترقية والتخطي والمهل (قانون السلطة القضائية 46 لسنة 1972)</h3>
+                            <p style="color:#5c6b70; margin:6px 0 14px;">كل نتيجة هنا منسوبة إلى مادتها. ما لا يحسمه النص يظهر «يحتاج تحديدًا من الجهة» ولا يُملأ تلقائيًا.</p>
+
+                            <div class="form-grid-2">
+                                <div class="input-group">
+                                    <label>التقدير الأقدم</label>
+                                    <select id="law-grade-oldest" class="stat-select"><option value="">—</option><option>كفء</option><option>فوق المتوسط</option><option>متوسط</option><option>أقل من المتوسط</option></select>
+                                </div>
+                                <div class="input-group">
+                                    <label>التقدير قبل الأخير</label>
+                                    <select id="law-grade-prev" class="stat-select"><option value="">—</option><option>كفء</option><option>فوق المتوسط</option><option>متوسط</option><option>أقل من المتوسط</option></select>
+                                </div>
+                                <div class="input-group">
+                                    <label>مدة الخدمة في الدرجة (بالسنوات)</label>
+                                    <input type="number" id="law-years-in-grade" step="0.5" min="0" placeholder="مثال: 3">
+                                </div>
+                                <div class="input-group">
+                                    <label>آخر تقدير</label>
+                                    <select id="law-grade-last" class="stat-select"><option value="">—</option><option>كفء</option><option>فوق المتوسط</option><option>متوسط</option><option>أقل من المتوسط</option></select>
+                                </div>
+                            </div>
+                            <button type="button" id="law-check-eligibility" class="btn-primary-action" style="margin-top:6px;">فحص شرط الكفاية الممتازة (م49)</button>
+                            <div id="law-eligibility-output" class="output-content" style="margin-top:14px;"></div>
+
+                            <hr style="border:none;border-top:1px solid #e1e8eb;margin:20px 0;">
+                            <div class="input-group">
+                                <label>سبب التخطي (م79) — لا يُقبل تخطٍّ بلا سبب مكتوب</label>
+                                <input type="text" id="law-skip-reason" placeholder="اكتب سبب التخطي كما سيُبلَّغ به العضو">
+                            </div>
+                            <button type="button" id="law-save-skip" class="btn-secondary-outline" style="margin-top:6px;">تسجيل سبب التخطي ومهلته</button>
+                            <div id="law-skip-output" class="output-content" style="margin-top:12px;"></div>
+
+                            <hr style="border:none;border-top:1px solid #e1e8eb;margin:20px 0;">
+                            <h4 style="margin:0 0 8px;">المهل القانونية</h4>
+                            <div class="input-group">
+                                <label>تاريخ انتهاء التفتيش (لحساب تاريخ إيداع التقرير)</label>
+                                <input type="date" id="law-inspection-end">
+                            </div>
+                            <div id="law-deadlines-list" style="margin-top:10px;"></div>
+                            <div class="input-group" style="margin-top:12px;">
+                                <label>تاريخ الإخطار (بتقدير الكفاية أو بالتخطي) — لحساب مهلة التظلم</label>
+                                <input type="date" id="law-notice-date">
+                            </div>
+                            <button type="button" id="law-save-record" class="btn-primary-action" style="margin-top:6px;">حفظ سجل الكفاية والمهل</button>
+                            <div id="law-save-output" class="output-content" style="margin-top:10px;"></div>
+
+                            <hr style="border:none;border-top:1px solid #e1e8eb;margin:20px 0;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                                <h4 style="margin:0;">التنبيهات المستحقة</h4>
+                                <button type="button" id="law-alerts-refresh" class="btn-secondary-outline">تحديث التنبيهات</button>
+                            </div>
+                            <div id="law-alerts-list" style="margin-top:10px;"><small style="color:#5c6b70;">لم تُحمَّل التنبيهات بعد.</small></div>
+                        </div>
+                        <div id="promo-step-2" class="promo-step-pane" style="display: none;">
+                            <h3 class="promo-section-heading">2. إيداع الكشوف الواردة من النيابة وتفريغها (حتى 15 كشفاً)</h3>
+                            <div class="upload-box">
+                                <input type="file" id="promo-sheets-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" multiple hidden>
+                                <p>📑 اسحب كشوف الترقية الواردة من النيابة هنا (يقبل أي عدد فعلي حتى 15 كشفاً) أو 
+                                    <button type="button" id="btn-browse-promo-sheets" class="link-btn">اختر الكشوف من جهازك</button>
+                                </p>
+                                <span id="promo-sheets-count-badge" class="file-badge">لم يتم إيداع كشوف بعد</span>
+                            </div>
+
+                            <button type="button" id="btn-process-promo-sheets" class="btn-primary-action">
+                                ⚙️ تفريغ الكشوف ودمج البيانات المكررة وكشف التعارضات
+                            </button>
+
+                            <!-- تنبيهات التعارض أو تعذر القراءة -->
+                            <div id="promo-sheets-conflicts-box" class="analysis-block warning-block" style="display: none; margin-top: 20px;">
+                                <h4>⚠️ بيانات متعارضة أو غير مقروءة تتطلب مراجعة العضو الفاحص (دون ترجيح تلقائي):</h4>
+                                <div id="promo-sheets-conflicts-list" class="output-content"></div>
+                            </div>
+
+                            <!-- جدول البيانات المفرغة الموحدة مع المصادر -->
+                            <div id="promo-sheets-data-box" style="display: none; margin-top: 20px;">
+                                <h4 style="color: #16323c; margin-bottom: 10px;">📋 سجل البيانات المفرغة الموحد (مع ربط كل بيان بالكشف والصفحة):</h4>
+                                <div class="table-responsive" id="promo-sheets-table-container"></div>
+
+                                <button type="button" id="btn-approve-sheets-preamble" class="btn-save-success" style="width: 100%; margin-top: 15px;">
+                                    ✅ اعتماد بيانات الكشوف وإنشاء مسودة أولية لصدر التقرير فقط
+                                </button>
+                            </div>
+
+                            <!-- مسودة صدر التقرير -->
+                            <div id="promo-preamble-draft-box" style="display: none; margin-top: 20px;">
+                                <div class="draft-header-bar">
+                                    <h4>📄 المسودة الأولية لصدر التقرير (وفق النموذج المختار إن توفر - قابلة للمراجعة)</h4>
+                                    <span class="badge-guide">صدر التقرير فقط</span>
+                                </div>
+                                <textarea id="promo-preamble-editor" rows="10" class="legal-editor"></textarea>
+                            </div>
+                        </div>
+
+                        <!-- ================= المرحلة 3: إيداع القضايا محل الفحص والتحقق منها ================= -->
+                        <div id="promo-step-3" class="promo-step-pane" style="display: none;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
+                                <h3 class="promo-section-heading" style="margin-bottom: 0;">3. ملفات القضايا محل الفحص</h3>
+                                <div style="display: flex; align-items: center; gap: 8px;">
+                                    <label style="font-size: 13px; font-weight: bold; color: #16323c;">النصاب المعتمد للقضايا:</label>
+                                    <input type="number" id="promo-cases-quota-inline" value="6" min="1" max="30" style="width: 70px; padding: 6px; border: 1px solid #cbd5d8; border-radius: 6px; text-align: center;">
+                                </div>
+                            </div>
+
+                            <div class="upload-box">
+                                <input type="file" id="promo-cases-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" multiple hidden>
+                                <p>⚖️ أودع ملفات القضايا المنتهية المنسوبة للعضو خلال فترة الفحص أو 
+                                    <button type="button" id="btn-browse-promo-cases" class="link-btn">اختر ملفات القضايا (PDF / Word)</button>
+                                </p>
+                                <span id="promo-cases-count-badge" class="file-badge">القضايا المودعة: 0</span>
+                            </div>
+
+                            <button type="button" id="btn-register-promo-cases" class="btn-primary-action">
+                                🔍 فحص بيانات القضايا والتحقق من انطباق الفترة وثبوت الانتهاء
+                            </button>
+
+                            <div id="promo-cases-registry-container" style="margin-top: 20px;"></div>
+                        </div>
+
+                        <!-- ================= المرحلة 4: الفحص التفصيلي لكل قضية ================= -->
+                        <div id="promo-step-4" class="promo-step-pane" style="display: none;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
+                                <h3 class="promo-section-heading" style="margin-bottom: 0;">4. بطاقات الفحص الإجرائي والموضوعي للقضايا</h3>
+                                <button type="button" id="btn-analyze-all-promo-cases" class="btn-search-action">
+                                    حفظ نطاق الفحص وتحليل القضايا المختارة
+                                </button>
+                            </div>
+                            <div id="promo-cases-analysis-cards">
+                                <p class="empty-files-msg">أودع القضايا وحدد ما تريد فحصه في الخطوة السابقة.</p>
+                            </div>
+                        </div>
+
+                        <!-- ================= المرحلة 5: استخراج المآخذ وصياغتها ================= -->
+                        <div id="promo-step-5" class="promo-step-pane" style="display: none;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
+                                <h3 class="promo-section-heading" style="margin-bottom: 0;">5. استخراج المآخذ القضائية ومراجعتها</h3>
+                                <button type="button" id="btn-extract-promo-observations" class="btn-search-action">
+                                    عرض مسائل الفحص وإحالاتها للمراجعة
+                                </button>
+                            </div>
+                            <p style="color: #6c7a80; font-size: 13px; margin-bottom: 15px;">
+                                راجع إحالات كل مسألة إلى أوراق القضية. أدخل السند بعد مراجعته، ثم اعتمد المأخذ أو استبعده قبل الاعتماد النهائي للتقرير.
+                            </p>
+                            <div id="promo-observations-list">
+                                <p class="empty-files-msg">لم يتم استخراج مآخذ بعد.</p>
+                            </div>
+                        </div>
+
+                        <!-- ================= المرحلة 6: مشروع التقرير الكامل والنتيجة ================= -->
+                        <div id="promo-step-6" class="promo-step-pane" style="display: none;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
+                                <h3 class="promo-section-heading" style="margin-bottom: 0;">6. مشروع التقرير الكامل والنتيجة</h3>
+                                <button type="button" id="btn-build-full-promo-report" class="btn-search-action">
+                                    📑 تجميع مشروع التقرير وفق النموذج المختار إن توفر
+                                </button>
+                            </div>
+
+                            <div class="analysis-block" style="margin-bottom: 15px;">
+                                <h4>1. بيانات العضو وفترة الفحص + 2. صدر التقرير + 3. القضايا ونتيجة فحصها + 4. المآخذ المعتمدة + 5. النتيجة</h4>
+                                <textarea id="promo-full-report-editor" rows="20" class="legal-editor" placeholder="سيظهر هنا مشروع التقرير الكامل متضمناً الأركان الخمسة قابلاً للمعاينة والتعديل المباشر..."></textarea>
+                            </div>
+
+                            <div class="draft-actions">
+                                <button type="button" id="btn-proceed-final-review" class="btn-primary-action" style="margin-top: 0;">
+                                    ➡️ الانتقال إلى المراجعة النهائية والإخراج
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- ================= المرحلة 7: المراجعة النهائية والإخراج بصيغة Word ================= -->
+                        <div id="promo-step-7" class="promo-step-pane" style="display: none;">
+                            <h3 class="promo-section-heading">7. قائمة التحقق النهائية والاعتماد والإخراج بصيغة Word</h3>
+
+                            <div id="promo-final-checklist" class="analysis-block warning-block" style="margin-bottom: 20px;">
+                                <h4>🔍 نتائج الفحص التلقائي لاكتمال التقرير:</h4>
+                                <ul id="promo-checklist-items" style="padding-right: 20px; line-height: 2; color: #16323c;"></ul>
+                            </div>
+
+                            <div class="analysis-block" style="margin-bottom: 20px;">
+                                <h4>📚 سجل المصادر والإحالات والتعديلات والاعتمادات (يُحفظ ويُصدر مع التقرير):</h4>
+                                <div id="promo-audit-trail-box" class="preview-box" style="max-height: 220px;"></div>
+                            </div>
+
+                            <div class="draft-actions">
+                                <label>
+                                    <input type="checkbox" id="promo-human-review">
+                                    راجعت أصول القضايا والمآخذ ومشروع التقرير.
+                                </label>
+                                <button type="button" id="btn-final-approve-promo" class="btn-save-success">
+                                    ✅ الاعتماد النهائي وحفظ التقرير وسجل المصادر في المنظومة
+                                </button>
+                                <button type="button" id="btn-export-promo-word" class="btn-secondary-outline">
+                                    📥 تصدير التقرير بصيغة Word (.docx) مع سجل المصادر
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- قسم المكاتبات والطلبات -->
+            <section id="section-libraries-requests" class="app-section" style="display: none;">
+                <div class="libraries-main-container" style="max-width: 1120px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px;">
+                        <h1 class="page-main-title" style="margin-bottom: 0;">المكاتبات والطلبات</h1>
+                        <div id="corr-workspace-status" class="workspace-badge" style="margin-bottom: 0;">
+                            لا توجد مساحة عمل مفتوحة حالياً
+                        </div>
+                    </div>
+
+                    <div class="libraries-card">
+                        <!-- الواجهة الرئيسية: الأزرار الثلاثة -->
+                        <div class="corr-main-toolbar">
+                            <button type="button" id="btn-corr-new-letter" class="corr-primary-btn">
+                                1. مكاتبة جديدة
+                            </button>
+                            <button type="button" id="btn-corr-new-request" class="corr-primary-btn">
+                                2. طلب جديد
+                            </button>
+                            <button type="button" id="btn-corr-archive" class="corr-secondary-btn">
+                                3. المكاتبات والطلبات السابقة
+                            </button>
+                        </div>
+
+                        <!-- شاشة البداية الافتراضية -->
+                        <div id="corr-home-placeholder" class="center-card" style="margin-top: 25px; background: #f9fbfb; border-radius: 10px; border: 1px dashed #cbd5d8;">
+                            <div class="empty-search-icon">✉️</div>
+                            <h3>اختر إنشاء مكاتبة جديدة أو طلب جديد أو استعرض السجل السابق</h3>
+                            <p>ينشئ كل من «مكاتبة جديدة» و«طلب جديد» مساحة عمل مستقلة يُحفظ داخلها الموضوع والمستندات والإجراءات ومشروع المحرر.</p>
+                        </div>
+
+                        <!-- ===================================================================== -->
+                        <!-- أولاً: مسار إعداد المكاتبات (مساحة عمل المكاتبة) -->
+                        <!-- ===================================================================== -->
+                        <div id="corr-letter-workspace" style="display: none; margin-top: 20px; border-top: 1px solid #e1e8eb; padding-top: 18px;">
+                            <div class="promotions-tabs-group" style="justify-content: flex-start; margin-bottom: 20px;">
+                                <button type="button" class="corr-letter-tab active-lib-tab" data-ltab="ltab-1">1. بيانات المكاتبة والنموذج</button>
+                                <button type="button" class="corr-letter-tab" data-ltab="ltab-2">2. إيداع المستندات وتفريغها</button>
+                                <button type="button" class="corr-letter-tab" data-ltab="ltab-3">3. تحديد الغرض وعناصر التحرير</button>
+                                <button type="button" class="corr-letter-tab" data-ltab="ltab-4">4. مشروع المكاتبة</button>
+                                <button type="button" class="corr-letter-tab" data-ltab="ltab-5">5. المراجعة والاعتماد والإخراج</button>
+                            </div>
+
+                            <!-- 1. بيانات المكاتبة واختيار النموذج -->
+                            <div id="ltab-1" class="corr-letter-pane">
+                                <h3 class="promo-section-heading">1. إنشاء المكاتبة وإدخال بياناتها</h3>
+                                <div class="form-grid-2">
+                                    <div class="input-group">
+                                        <label>الجهة الموجهة إليها المكاتبة *</label>
+                                        <input type="text" id="ltr-target-entity" placeholder="مثال: السيد المستشار / مدير نيابة ... الإدارية">
+                                    </div>
+                                    <div class="input-group">
+                                        <label>نوع المكاتبة *</label>
+                                        <select id="ltr-type" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 12px;">
+                                            <option value="طلب بيانات">طلب بيانات</option>
+                                            <option value="استعجال رد">استعجال رد</option>
+                                            <option value="إفادة">إفادة</option>
+                                            <option value="إخطار بقرار أو نتيجة">إخطار بقرار أو نتيجة</option>
+                                            <option value="رد على مكاتبة واردة">رد على مكاتبة واردة</option>
+                                        </select>
+                                    </div>
+                                    <div class="input-group">
+                                        <label>موضوع المكاتبة *</label>
+                                        <input type="text" id="ltr-subject" placeholder="موضوع المكاتبة بإيجاز ودقة...">
+                                    </div>
+                                    <div class="input-group">
+                                        <label>رقم المكاتبة الواردة وتاريخها (إن وجدا)</label>
+                                        <input type="text" id="ltr-incoming-ref" placeholder="مثال: كتاب وارد رقم 314 بتاريخ 2026/10/12">
+                                    </div>
+                                    <div class="input-group">
+                                        <label>رقم الصادر وتاريخ الإصدار (يُطبع في صدر المكاتبة)</label>
+                                        <input type="text" id="ltr-out-no" placeholder="مثال: صادر رقم 118">
+                                        <input type="date" id="ltr-out-date" style="margin-top:6px;">
+                                    </div>
+                                    <div class="input-group">
+                                        <label>القضية أو الفحص أو التقرير المرتبط (إن وجد)</label>
+                                        <input type="text" id="ltr-linked-item" list="corr-existing-items-datalist" placeholder="اكتب الرقم أو اختر من ملفات المنظومة...">
+                                    </div>
+                                    <div class="input-group">
+                                        <label>المطلوب تحقيقه من المكاتبة *</label>
+                                        <input type="text" id="ltr-goal" placeholder="مثال: موافاتنا بصورة رسمية من التحقيقات / إخطار الجهة بالنتيجة...">
+                                    </div>
+                                </div>
+
+                                <div style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 15px;">
+                                    <div class="input-group" style="flex: 1; margin-bottom: 0;">
+                                        <label>النموذج الاسترشادي المقترح للمكاتبة</label>
+                                        <select id="ltr-template-select" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 12px;">
+                                            <option value="0">صياغة عامة للمراجعة دون نموذج مخصص</option>
+                                        </select>
+                                    </div>
+                                    <button type="button" id="btn-ltr-suggest-model" class="btn-secondary-outline" style="flex: 0 0 auto; padding: 11px 18px;">
+                                        🔍 اقتراح النموذج الأقرب للموضوع
+                                    </button>
+                                </div>
+                                <div id="ltr-model-reason-box" class="analysis-block" style="display: none; font-size: 14px;"></div>
+
+                                <button type="button" id="btn-ltr-save-step1" class="btn-primary-action">
+                                    💾 حفظ بيانات المكاتبة والانتقال لإيداع المستندات
+                                </button>
+                            </div>
+
+                            <!-- 2. إيداع المستندات وتفريغها -->
+                            <div id="ltab-2" class="corr-letter-pane" style="display: none;">
+                                <h3 class="promo-section-heading">2. إيداع المستندات والمكاتبات المرتبطة وتفريغها</h3>
+                                <div class="upload-box">
+                                    <input type="file" id="ltr-files-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" multiple hidden>
+                                    <p>📎 أودع المكاتبات الواردة والسابقة والقرارات ومحاضر التحقيق المؤيدة أو 
+                                        <button type="button" id="btn-browse-ltr-files" class="link-btn">اختر المستندات من جهازك</button>
+                                    </p>
+                                    <span id="ltr-files-badge" class="file-badge">لم يتم اختيار مستندات بعد</span>
+                                </div>
+
+                                <button type="button" id="btn-ltr-extract-docs" class="btn-primary-action">
+                                    ⚙️ قراءة المستندات واستخلاص البيانات وربطها بالمصادر والصفحات
+                                </button>
+
+                                <div id="ltr-conflicts-box" class="analysis-block warning-block" style="display: none; margin-top: 18px;">
+                                    <h4>⚠️ مواضع تعارض أو تعذر قراءة في المستندات (للمراجعة دون ترجيح تلقائي):</h4>
+                                    <div id="ltr-conflicts-list" class="output-content"></div>
+                                </div>
+
+                                <div id="ltr-extracted-data-box" style="display: none; margin-top: 18px;">
+                                    <h4 style="color: #16323c; margin-bottom: 10px;">📋 البيانات المستخلصة الموحدة ومصادرها:</h4>
+                                    <div id="ltr-extracted-table-container" class="table-responsive"></div>
+                                </div>
+                            </div>
+
+                            <!-- 3. تحديد الغرض وعناصر التحرير -->
+                            <div id="ltab-3" class="corr-letter-pane" style="display: none;">
+                                <h3 class="promo-section-heading">3. تحليل الغرض وتحديد العناصر اللازمة لتحرير المكاتبة</h3>
+                                <button type="button" id="btn-ltr-analyze-purpose" class="btn-search-action" style="margin-bottom: 15px;">
+                                    🎯 استخلاص عناصر المكاتبة بحسب نوعها
+                                </button>
+
+                                <div class="input-group">
+                                    <label>العناصر المستخلصة الواجب تضمينها في المكاتبة (قابلة للتعديل):</label>
+                                    <textarea id="ltr-purpose-elements" rows="7" placeholder="ستظهر هنا البيانات المطلوبة، أو تاريخ المكاتبة المستعجلة، أو نقاط الرد على المكاتبة الواردة، أو منطوق القرار..."></textarea>
+                                </div>
+
+                                <div class="input-group">
+                                    <label>تعليمات أو توجيهات إضافية لصياغة المكاتبة (اختياري):</label>
+                                    <textarea id="ltr-custom-instructions" rows="3" placeholder="أضف أي صيغة أو تنبيه خاص ترغب في إبرازه داخل المكاتبة..."></textarea>
+                                </div>
+
+                                <button type="button" id="btn-ltr-generate-draft" class="btn-primary-action">
+                                    ✍️ إعداد مشروع المكاتبة وفق النموذج المختار إن توفر
+                                </button>
+                            </div>
+
+                            <!-- 4. تبويب «مشروع المكاتبة» -->
+                            <div id="ltab-4" class="corr-letter-pane" style="display: none;">
+                                <div class="draft-header-bar">
+                                    <h3 class="promo-section-heading" style="margin-bottom: 0;">مشروع المكاتبة</h3>
+                                    <span class="badge-guide">قابل للمعاينة والتحرير المباشر</span>
+                                </div>
+                                <textarea id="ltr-draft-editor" rows="16" class="legal-editor" placeholder="سيظهر هنا نص مشروع المكاتبة الرسمية..."></textarea>
+                                <div class="draft-actions">
+                                    <button type="button" id="btn-ltr-to-review" class="btn-primary-action" style="margin-top: 0;">
+                                        ➡️ حفظ التعديلات والانتقال للمراجعة والاعتماد
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- 5. المراجعة والاعتماد والإخراج -->
+                            <div id="ltab-5" class="corr-letter-pane" style="display: none;">
+                                <h3 class="promo-section-heading">5. مراجعة المكاتبة واعتمادها وإخراجها بصيغة Word</h3>
+                                <div class="analysis-block warning-block" style="margin-bottom: 18px;">
+                                    <h4>🔍 قائمة التحقق من سلامة المكاتبة:</h4>
+                                    <ul id="ltr-checklist-ul" style="padding-right: 20px; line-height: 2; color: #16323c;"></ul>
+                                </div>
+                                <div class="draft-actions">
+                                    <button type="button" id="btn-ltr-finalize" class="btn-save-success">
+                                        ✅ اعتماد المكاتبة وحفظها مع المستندات وسجل التعديلات
+                                    </button>
+                                    <button type="button" id="btn-ltr-export-word" class="btn-secondary-outline">
+                                        📥 تصدير المكاتبة بصيغة Word (.docx)
+                                    </button>
+                                    <button type="button" id="btn-ltr-print" class="btn-secondary-outline">
+                                        🖨 طباعة المكاتبة
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ===================================================================== -->
+                        <!-- ثانياً: مسار فحص الطلبات وإعداد الردود عليها (مساحة عمل الطلب) -->
+                        <!-- ===================================================================== -->
+                        <div id="corr-request-workspace" style="display: none; margin-top: 20px; border-top: 1px solid #e1e8eb; padding-top: 18px;">
+                            <div class="promotions-tabs-group" style="justify-content: flex-start; margin-bottom: 20px;">
+                                <button type="button" class="corr-req-tab active-lib-tab" data-rtab="rtab-1">1. بيانات الطلب</button>
+                                <button type="button" class="corr-req-tab" data-rtab="rtab-2">2. إيداع الطلب والمرفقات</button>
+                                <button type="button" class="corr-req-tab" data-rtab="rtab-3">3. الطبيعة والفحص والأسانيد</button>
+                                <button type="button" class="corr-req-tab" data-rtab="rtab-4">4. تحديد الإجراء المقترح</button>
+                                <button type="button" class="corr-req-tab" data-rtab="rtab-5">5. مشروع الرد أو المذكرة</button>
+                                <button type="button" class="corr-req-tab" data-rtab="rtab-6">6. المراجعة النهائية والإخراج</button>
+                            </div>
+
+                            <!-- 1. إنشاء الطلب وإدخال بياناته -->
+                            <div id="rtab-1" class="corr-req-pane">
+                                <h3 class="promo-section-heading">1. إنشاء الطلب وإدخال بياناته الأساسية</h3>
+                                <div class="form-grid-2">
+                                    <div class="input-group">
+                                        <label>اسم مقدم الطلب وصفته *</label>
+                                        <input type="text" id="req-applicant-name" placeholder="الاسم والصفة الوظيفية أو القانونية...">
+                                    </div>
+                                    <div class="input-group">
+                                        <label>الجهة التابع لها (إن وجدت)</label>
+                                        <input type="text" id="req-applicant-entity" placeholder="النيابة / الإدارة / الجهة...">
+                                    </div>
+                                    <div class="input-group">
+                                        <label>تاريخ تقديم الطلب *</label>
+                                        <input type="date" id="req-date">
+                                    </div>
+                                    <div class="input-group">
+                                        <label>رقم قيد الطلب (إن وجد)</label>
+                                        <input type="text" id="req-reg-no" placeholder="رقم الوارد أو القيد...">
+                                    </div>
+                                    <div class="input-group">
+                                        <label>موضوع الطلب *</label>
+                                        <input type="text" id="req-subject" placeholder="موضوع الطلب...">
+                                    </div>
+                                    <div class="input-group">
+                                        <label>القضية أو الفحص أو التقرير المرتبط (إن وجد)</label>
+                                        <input type="text" id="req-linked-item" list="corr-existing-items-datalist" placeholder="اختر أو اكتب رقم الملف المرتبط...">
+                                    </div>
+                                </div>
+                                <div class="input-group">
+                                    <label>المطلوب من مقدم الطلب *</label>
+                                    <textarea id="req-demands" rows="3" placeholder="حدد الطلبات الختامية أو ما يلتمسه مقدم الطلب..."></textarea>
+                                </div>
+                                <button type="button" id="btn-req-save-step1" class="btn-primary-action">
+                                    💾 حفظ بيانات الطلب والانتقال لإيداع أصل الطلب والمستندات
+                                </button>
+                            </div>
+
+                            <!-- 2. إيداع الطلب والمستندات المؤيدة -->
+                            <div id="rtab-2" class="corr-req-pane" style="display: none;">
+                                <h3 class="promo-section-heading">2. إيداع أصل الطلب أو صورته والمستندات المؤيدة</h3>
+                                <div class="upload-box">
+                                    <input type="file" id="req-files-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" multiple hidden>
+                                    <p>📄 أودع ملف الطلب والمرفقات والقرارات والتقارير ذات الصلة أو 
+                                        <button type="button" id="btn-browse-req-files" class="link-btn">اختر الملفات من جهازك</button>
+                                    </p>
+                                    <span id="req-files-badge" class="file-badge">لم يتم إيداع مستندات بعد</span>
+                                </div>
+                                <button type="button" id="btn-req-extract-docs" class="btn-primary-action">
+                                    ⚙️ استخلاص عناصر الطلب وربط كل بيان بمصدره وصفحته
+                                </button>
+
+                                <div id="req-conflicts-box" class="analysis-block warning-block" style="display: none; margin-top: 18px;">
+                                    <h4>⚠️ بيانات ناقصة أو متعارضة للمراجعة:</h4>
+                                    <div id="req-conflicts-list" class="output-content"></div>
+                                </div>
+                                <div id="req-extracted-box" style="display: none; margin-top: 18px;">
+                                    <h4 style="color: #16323c; margin-bottom: 10px;">📋 البيانات المستخلصة من الطلب والمرفقات:</h4>
+                                    <div id="req-extracted-table" class="table-responsive"></div>
+                                </div>
+                            </div>
+
+                            <!-- 3. تحديد طبيعة الطلب وفحصه وتحليل أسانيده -->
+                            <div id="rtab-3" class="corr-req-pane" style="display: none;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
+                                    <h3 class="promo-section-heading" style="margin-bottom: 0;">3. فحص الطلب وتحليل أسانيده في ضوء المكتبة القانونية</h3>
+                                    <button type="button" id="btn-req-examine" class="btn-search-action">
+                                        ⚖️ بدء فحص الطلب وتحليل الأسانيد
+                                    </button>
+                                </div>
+
+                                <div id="req-examination-result-box" style="display: none;">
+                                    <div class="analysis-block">
+                                        <h4>📌 أولاً: طبيعة الطلب ونطاق فحصه</h4>
+                                        <div id="req-nature-output" class="output-content"></div>
+                                    </div>
+                                    <div class="analysis-block">
+                                        <h4>📑 ثانياً: الوقائع الثابتة بالأوراق مقابل أقوال مقدم الطلب</h4>
+                                        <div id="req-facts-vs-claims-output" class="output-content"></div>
+                                    </div>
+                                    <div class="analysis-block">
+                                        <h4>📚 ثالثاً: التعليمات والضوابط المنطبقة (من المكتبة القانونية)</h4>
+                                        <div id="req-legal-basis-output" class="output-content"></div>
+                                    </div>
+                                    <div class="analysis-block warning-block">
+                                        <h4>📋 رابعاً: ملخص نتيجة الفحص الأولي وما يحتاج إلى استيفاء أو تقدير</h4>
+                                        <div id="req-preliminary-summary-output" class="output-content"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 4. تحديد الإجراء المقترح بشأن الطلب -->
+                            <div id="rtab-4" class="corr-req-pane" style="display: none;">
+                                <h3 class="promo-section-heading">4. تحديد الإجراء المقترح بشأن الطلب</h3>
+                                <p style="color: #6c7a80; font-size: 13px; margin-bottom: 15px;">
+                                    لا تتخذ المنظومة قراراً نهائياً بقبول الطلب أو رفضه من تلقاء نفسها؛ حدد الإجراء المناسب أو عدّل الاقتراح المعروض.
+                                </p>
+                                <div id="req-suggested-actions-box" class="analysis-block" style="display: none; margin-bottom: 15px;"></div>
+
+                                <div class="form-grid-2">
+                                    <div class="input-group">
+                                        <label>الإجراء المعتمد من المستخدم *</label>
+                                        <select id="req-chosen-action" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 12px;">
+                                            <option value="إعداد مشروع إجابة أو إفادة">إعداد مشروع إجابة أو إفادة</option>
+                                            <option value="إعداد مشروع مكاتبة لاستيفاء بيانات">إعداد مشروع مكاتبة لاستيفاء بيانات</option>
+                                            <option value="إعداد مشروع عرض على الجهة المختصة">إعداد مشروع عرض على الجهة المختصة</option>
+                                            <option value="إعداد مشروع مذكرة بشأن الطلب">إعداد مشروع مذكرة بشأن الطلب</option>
+                                            <option value="إعداد مشروع رد بعد اتخاذ القرار اللازم">إعداد مشروع رد بعد اتخاذ القرار اللازم</option>
+                                        </select>
+                                    </div>
+                                    <div class="input-group">
+                                        <label>النموذج الاسترشادي المختار</label>
+                                        <select id="req-template-select" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 12px;">
+                                            <option value="0">النموذج العام للردود والمذكرات</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="input-group">
+                                    <label>توجيهات المستخدم أو النتيجة المعتمدة لتضمينها في المشروع:</label>
+                                    <textarea id="req-user-decision-notes" rows="4" placeholder="اكتب توجيهك أو منطوق النتيجة المعتمدة لإعداد مشروع الرد أو المذكرة بناءً عليها..."></textarea>
+                                </div>
+                                <button type="button" id="btn-req-generate-draft" class="btn-primary-action">
+                                    ✍️ إعداد مشروع الرد أو المذكرة
+                                </button>
+                            </div>
+
+                            <!-- 5. تبويب «مشروع الرد أو المذكرة» -->
+                            <div id="rtab-5" class="corr-req-pane" style="display: none;">
+                                <div class="draft-header-bar">
+                                    <h3 class="promo-section-heading" style="margin-bottom: 0;">مشروع الرد أو المذكرة</h3>
+                                    <span class="badge-guide">قابل للمراجعة والتعديل المباشر</span>
+                                </div>
+                                <textarea id="req-draft-editor" rows="16" class="legal-editor" placeholder="سيظهر هنا مشروع الرد أو المذكرة وفق الصياغة القضائية/الإدارية الملائمة..."></textarea>
+                                <div class="draft-actions">
+                                    <button type="button" id="btn-req-to-review" class="btn-primary-action" style="margin-top: 0;">
+                                        ➡️ الانتقال إلى المراجعة النهائية والإخراج
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- 6. المراجعة النهائية والإخراج -->
+                            <div id="rtab-6" class="corr-req-pane" style="display: none;">
+                                <h3 class="promo-section-heading">6. المراجعة النهائية والإخراج بصيغة Word</h3>
+                                <div class="analysis-block warning-block" style="margin-bottom: 18px;">
+                                    <h4>🔍 قائمة التحقق النهائية للطلب ومشروع الرد:</h4>
+                                    <ul id="req-checklist-ul" style="padding-right: 20px; line-height: 2; color: #16323c;"></ul>
+                                </div>
+                                <div class="draft-actions">
+                                    <button type="button" id="btn-req-finalize" class="btn-save-success">
+                                        ✅ اعتماد المحرر وحفظه مع الطلب ومستنداته وسجل المراجعة
+                                    </button>
+                                    <button type="button" id="btn-req-export-word" class="btn-secondary-outline">
+                                        📥 تصدير المحرر بصيغة Word (.docx)
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ===================================================================== -->
+                        <!-- ثالثاً: المكاتبات والطلبات السابقة (السجل والبحث) -->
+                        <!-- ===================================================================== -->
+                        <div id="corr-archive-view" style="display: none; margin-top: 22px; border-top: 1px solid #e1e8eb; padding-top: 20px;">
+                            <h3 class="promo-section-heading">سجل المكاتبات والطلبات السابقة</h3>
+                            <div class="form-grid-2" style="margin-bottom: 15px;">
+                                <div class="input-group" style="margin-bottom: 0;">
+                                    <label>بحث بالاسم / الجهة / الموضوع / الرقم / الملف المرتبط</label>
+                                    <input type="text" id="corr-archive-search-input" placeholder="اكتب عبارة البحث...">
+                                </div>
+                                <div style="display: flex; gap: 10px;">
+                                    <div class="input-group" style="flex: 1; margin-bottom: 0;">
+                                        <label>نوع المحرر</label>
+                                        <select id="corr-archive-type-filter" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 12px;">
+                                            <option value="">الكل (مكاتبات وطلبات)</option>
+                                            <option value="مكاتبة">المكاتبات</option>
+                                            <option value="طلب">الطلبات</option>
+                                        </select>
+                                    </div>
+                                    <div class="input-group" style="flex: 1; margin-bottom: 0;">
+                                        <label>حالة العمل</label>
+                                        <select id="corr-archive-status-filter" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 12px;">
+                                            <option value="">جميع الحالات</option>
+                                            <option value="قيد الإعداد">قيد الإعداد</option>
+                                            <option value="يحتاج مراجعة">يحتاج مراجعة</option>
+                                            <option value="معتمد نهائياً">معتمد نهائياً</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div id="corr-archive-list-container"></div>
+                        </div>
+
+                        <!-- قائمة اقتراح الملفات المرتبطة من المنظومة -->
+                        <datalist id="corr-existing-items-datalist"></datalist>
+                    </div>
+                </div>
+            </section>
+
+            <!-- قسم المذكرات -->
+            <section id="section-memos" class="app-section" style="display: none;">
+                <div class="memos-main-container">
+                    <h1 class="page-main-title">المذكرات</h1>
+                    <div class="memos-card" id="memo-composer-card">
+                        <div class="memos-card-header">
+                            <div>
+                                <h3>تحرير مذكرة بأجزائها</h3>
+                                <span class="memos-subtitle">كل جزء في حقله: الموضوع، الوقائع، السند القانوني، الطلب، التوقيع — كما تُرسل فعلاً</span>
+                            </div>
+                        </div>
+                        <div class="form-grid-2">
+                            <div class="input-group">
+                                <label>رقم القضية / الفحص المرتبط</label>
+                                <input type="text" id="memo-case-ref" placeholder="مثال: شكوى رقم 452 لسنة 2026">
+                            </div>
+                            <div class="input-group">
+                                <label>الموضوع *</label>
+                                <input type="text" id="memo-subject" placeholder="موضوع المذكرة بإيجاز">
+                            </div>
+                        </div>
+                        <div class="input-group">
+                            <label>الوقائع</label>
+                            <textarea id="memo-facts" rows="5" class="legal-editor" placeholder="الوقائع كما ثبتت من الأوراق..."></textarea>
+                        </div>
+                        <div class="input-group">
+                            <label>السند القانوني</label>
+                            <textarea id="memo-legal-basis" rows="3" class="legal-editor" placeholder="المادة والقانون وسنة النص..."></textarea>
+                        </div>
+                        <div class="input-group">
+                            <label>الطلب / التوصية</label>
+                            <textarea id="memo-request" rows="3" class="legal-editor" placeholder="المطلوب من الجهة المختصة..."></textarea>
+                        </div>
+                        <div class="input-group">
+                            <label>التوقيع</label>
+                            <input type="text" id="memo-signature" placeholder="الاسم والوظيفة">
+                        </div>
+                        <button type="button" id="memo-save-btn" class="btn-primary-action">حفظ المذكرة بأجزائها</button>
+                        <div id="memo-save-output" class="output-content" style="margin-top:10px;"></div>
+                    </div>
+                    <div class="memos-card">
+                        <div class="memos-card-header">
+                            <div>
+                                <h3>استعراض المذكرات ومسودات الفحص</h3>
+                                <span class="memos-subtitle">عرض وفتح المسودات المحفوظة ضمن سجل المنظومة</span>
+                            </div>
+                            <button type="button" class="btn-secondary-outline" id="memo-refresh-btn">تحديث القائمة</button>
+                        </div>
+                        <div class="memos-action-row">
+                            <input type="search" id="memo-search-query" placeholder="ابحث برقم القضية أو عنوان المذكرة أو محتواها" aria-label="البحث في المذكرات">
+                            <select id="memo-type-select" aria-label="تصفية نوع المذكرة">
+                                <option value="all">كل المذكرات</option>
+                                <option value="inspection">مسودات الفحص</option>
+                                <option value="report">مذكرات وتقارير أخرى</option>
+                            </select>
+                            <button type="button" class="btn-search-action" id="memo-search-btn">بحث</button>
+                            <button type="button" class="btn-clear-action" id="memos-clear-btn">مسح</button>
+                        </div>
+                        <div id="memo-results" class="info-card" role="status" aria-live="polite">
+                            اضغط «تحديث القائمة» لاستعراض المذكرات المحفوظة.
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+           <!-- قسم المكتبة القانونية -->
+<section id="section-legal-library" class="app-section" style="display: none;">
+    <div class="legal-main-container" style="max-width: 1120px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px;">
+            <h1 class="page-main-title" style="margin-bottom: 0;">المكتبة القانونية وقاعدة البيانات المركزية</h1>
+            <div id="legal-workspace-status" class="workspace-badge health-review" style="margin-bottom: 0;">
+                جارٍ التحقق من المراجع القانونية
+            </div>
+        </div>
+
+        <div class="legal-card">
+            <!-- الأزرار الأربعة الرئيسية للقسم -->
+            <div class="corr-main-toolbar" style="margin-bottom: 20px;">
+                <button type="button" id="btn-legal-deposit-single" class="corr-primary-btn">
+1. إيداع مرجع قانوني
+                </button>
+                <button type="button" id="btn-legal-deposit-zip" class="corr-primary-btn">
+2. رفع ملف ZIP
+                </button>
+                <button type="button" id="btn-legal-browse" class="corr-secondary-btn">
+3. استعراض المكتبة القانونية
+                </button>
+                <button type="button" id="btn-legal-update-checker" class="corr-primary-btn" style="background-color: #c59b27; color: #16323c;">
+4. تحديث المراجع القانونية
+                </button>
+            </div>
+
+            <!-- نموذج 1 و 2: إيداع مرجع مفرد أو ملف ZIP -->
+            <div id="legal-deposit-pane" class="analysis-block" style="display: none; margin-bottom: 20px;">
+                <h3 class="promo-section-heading" id="deposit-pane-title">إيداع مرجع قانوني جديد</h3>
+                <div class="form-grid-2">
+                    <div class="input-group">
+                        <label>تصنيف المرجع *</label>
+                        <select id="legal-ref-category" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;">
+                            <option value="التعليمات القضائية">التعليمات القضائية للنيابة الإدارية</option>
+                            <option value="القوانين">القوانين ذات الصلة</option>
+                            <option value="اللوائح والقرارات">اللوائح والقرارات التنظيمية</option>
+                            <option value="الكتب الدورية والمنشورات">الكتب الدورية والمنشورات</option>
+                            <option value="مدونة القيم والتقاليد القضائية">مدونة القيم والتقاليد القضائية</option>
+                            <option value="المآخذ القضائية الشكلية والموضوعية">كتاب وملفات المآخذ القضائية</option>
+                            <option value="الأحكام والمبادئ القضائية">الأحكام والمبادئ القضائية</option>
+                            <option value="المراجع القانونية الأخرى">المراجع القانونية الأخرى</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label>عنوان المرجع / رقم المادة أو القانون *</label>
+                        <input type="text" id="legal-ref-title" placeholder="مثال: القانون رقم 117 لسنة 1958 بشأن التنظيم المؤسسي...">
+                    </div>
+                    <div class="input-group">
+                        <label>الموضوعات المفتاحية للفهرس الذكي (مفصولة بفاصلة)</label>
+                        <input type="text" id="legal-ref-tags" placeholder="مثال: تأخير تحقيق، مواجهة، إعلان، تقادم، إحصاء">
+                    </div>
+                    <div class="input-group">
+                        <label>اختر الملف (PDF / Word / ZIP / صورة)</label>
+                        <input type="file" id="legal-file-input" accept=".pdf,.docx,.txt,.zip,.png,.jpg,.jpeg">
+                    </div>
+                    <div class="input-group">
+                        <label>تاريخ بدء السريان (YYYY-MM-DD)</label>
+                        <input type="date" id="legal-eff-from">
+                    </div>
+                    <div class="input-group">
+                        <label>تاريخ انتهاء السريان / الإلغاء (اتركه فارغاً إذا كان سارياً)</label>
+                        <input type="date" id="legal-eff-to">
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>أو أضف النص القانوني يدوياً (اختياري للاستخلاص السريع):</label>
+                    <textarea id="legal-raw-text" rows="4" placeholder="اكتب أو الصق المواد والبنود القانونية هنا..."></textarea>
+                </div>
+                <div id="legal-pdf-review-slot"></div>
+                <div id="legal-word-review-box" class="analysis-block warning-block" hidden style="margin:12px 0;">
+                    <strong>مراجعة نص Word قبل إيداع المرجع</strong>
+                    <p id="legal-word-review-status">قارن النص المستخرج بالمستند الأصلي، وصححه هنا عند الحاجة.</p>
+                    <textarea id="legal-word-review-text" rows="12" dir="auto" disabled style="width:100%;box-sizing:border-box;"></textarea>
+                    <label><input type="checkbox" id="legal-word-review-confirm" disabled> راجعت أو صححت النص بمقابلته بملف Word الأصلي.</label>
+                </div>
+                <button type="button" id="btn-submit-legal-deposit" class="btn-primary-action">
+                    ⚙️ استخلاص النصوص وفهرسة المرجع وإدراجه في المكتبة
+                </button>
+            </div>
+
+            <!-- نموذج 3: استعراض المكتبة القانونية والبحث فيها -->
+            <div id="legal-browse-pane" style="margin-bottom: 20px;">
+                <h3 class="promo-section-heading">استعراض والبحث داخل المكتبة القانونية المركزية</h3>
+                <div class="form-grid-2" style="margin-bottom: 15px;">
+                    <div class="input-group" style="margin-bottom: 0;">
+                        <label>بحث بالكلمة أو المادة أو القانون أو السؤال القانوني</label>
+                        <input type="text" id="legal-search-input" placeholder="اكتب عبارة البحث القانوني...">
+                    </div>
+                    <div class="input-group" style="margin-bottom: 0;">
+                        <label>تصفية بحسب التصنيف</label>
+                        <select id="legal-filter-category" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;">
+                            <option value="">جميع التصنيفات والمراجع</option>
+                            <option value="التعليمات القضائية">التعليمات القضائية</option>
+                            <option value="القوانين">القوانين</option>
+                            <option value="اللوائح والقرارات">اللوائح والقرارات</option>
+                            <option value="الكتب الدورية والمنشورات">الكتب الدورية والمنشورات</option>
+                            <option value="مدونة القيم والتقاليد القضائية">مدونة القيم والتقاليد القضائية</option>
+                            <option value="المآخذ القضائية الشكلية والموضوعية">المآخذ القضائية</option>
+                            <option value="الأحكام والمبادئ القضائية">الأحكام والمبادئ القضائية</option>
+                            <option value="المراجع القانونية الأخرى">المراجع القانونية الأخرى</option>
+                        </select>
+                    </div>
+                    <div class="input-group" style="margin-bottom: 0;">
+                        <label>حالة المراجعة البشرية</label>
+                        <select id="legal-filter-review" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;">
+                            <option value="">كل حالات المراجعة</option>
+                            <option value="pending">بانتظار مراجعة الأصل</option>
+                            <option value="approved">اعتماد بشري مسجل</option>
+                            <option value="experimental">تدريبي أو تجريبي مستبعد</option>
+                            <option value="inactive">غير نشط</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="legal-review-summary" role="status" aria-live="polite" style="font-size:13px;color:#5b6b70;margin:-4px 0 12px;"></div>
+                <div id="legal-references-container"></div>
+            </div>
+
+            <!-- نموذج 4: تحديث المراجع القانونية (مقارنة الإصدارات وسريانها) -->
+            <div id="legal-update-pane" class="analysis-block warning-block" style="display: none; margin-bottom: 20px;">
+                <h3 class="promo-section-heading">4. تحديث التعليمات والقوانين ومتابعة سريان التعديلات</h3>
+                <p style="color: #6c7a80; font-size: 13px; margin-bottom: 15px;">
+                    عند إيداع تعديل جديد، تعرض المنظومة المرجع السابق والجديد والمواد المعدلة دون حذف الإصدارات القديمة لمراعاة سريانها الزمني على الوقائع السابقة.
+                </p>
+                <div class="form-grid-2">
+                    <div class="input-group">
+                        <label>اختر المرجع المراد تحديثه من المكتبة</label>
+                        <select id="update-target-select" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;"></select>
+                    </div>
+                    <div class="input-group">
+                        <label>رقم أو عنوان التعديل الجديد</label>
+                        <input type="text" id="update-new-title" placeholder="مثال: القرار رقم ... بتعديل بعض مواد التعليمات">
+                    </div>
+                    <div class="input-group">
+                        <label>تاريخ بدء سريان التعديل (لتفعيل الفلتر الزمني)</label>
+                        <input type="date" id="update-effective-from">
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>نص التعديل الجديد أو المستند المعدل:</label>
+                    <textarea id="update-new-content" rows="4" placeholder="الصق نص التعديل الجديد هنا للمقارنة وتثبيت فترة السريان..."></textarea>
+                </div>
+                <button type="button" id="btn-apply-legal-update" class="btn-primary-action" style="background-color: #16323c; color: #c59b27;">
+                    ⚖️ تحليل التعديل وربطه بالإصدار السابق وتثبيت سجل السريان
+                </button>
+                <div id="legal-update-result-box" style="display: none; margin-top: 15px;"></div>
+            </div>
+
+        </div>
+    </div>
+</section>
+
+<!-- قسم النماذج الاسترشادية -->
+<section id="section-guidelines-models" class="app-section" style="display: none;">
+    <div class="legal-main-container" style="max-width: 1120px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px;">
+            <h1 class="page-main-title" style="margin-bottom: 0;">النماذج الاسترشادية وهياكل الصياغة المركزية</h1>
+            <div id="templates-workspace-status" class="workspace-badge health-review" style="margin-bottom: 0;">
+                جارٍ التحقق من النماذج
+            </div>
+        </div>
+
+        <div class="legal-card">
+            <!-- الأزرار الثلاثة الرئيسية للقسم -->
+            <div class="corr-main-toolbar" style="margin-bottom: 20px;">
+                <button type="button" id="btn-tmpl-upload-zip" class="corr-primary-btn">
+1. رفع ملف ZIP وفرزه
+                </button>
+                <button type="button" id="btn-tmpl-browse" class="corr-secondary-btn">
+2. استعراض النماذج الاسترشادية
+                </button>
+                <button type="button" id="btn-tmpl-manage" class="corr-primary-btn" style="background-color: #c59b27; color: #16323c;">
+3. إدارة النماذج المودعة
+                </button>
+            </div>
+
+            <!-- لوحة 1: رفع ملف ZIP وفرزه وتنقيته -->
+            <div id="tmpl-upload-pane" class="analysis-block" style="display: none; margin-bottom: 20px;">
+                <h3 class="promo-section-heading">إيداع وفرز النماذج الاسترشادية (ملف ZIP أو مستندات مفردة)</h3>
+                <div class="form-grid-2">
+                    <div class="input-group">
+                        <label>تصنيف مجموعة النماذج *</label>
+                        <select id="tmpl-category-select" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;">
+                            <option value="نماذج الفحوص">أولًا: نماذج الفحوص (فني، مسلكي، فني ومسلكي، حيثيات)</option>
+                            <option value="نماذج الإحصائيات الشهرية">ثانيًا: نماذج الإحصائيات الشهرية (تخفيض الراحة، الإنجاز)</option>
+                            <option value="نماذج تقارير الترقيات السنوية">ثالثًا: نماذج تقارير الترقيات السنوية</option>
+                            <option value="نماذج المكاتبات والطلبات">رابعًا: نماذج المكاتبات والطلبات (طلب بيانات، استعجال)</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label>نوع المحرر الذي يصلح له هذا النموذج *</label>
+                        <input type="text" id="tmpl-target-doc" placeholder="مثال: فحص فني (شكوى)، فحص مسلكي، تقرير ترقية، استعجال رد">
+                    </div>
+                    <div class="input-group">
+                        <label>الموضوعات المرتبطة بالنموذج</label>
+                        <input type="text" id="tmpl-topic-tags" placeholder="مثال: تأخير تحقيق، حفظ، جزاء إداري">
+                    </div>
+                    <div class="input-group">
+                        <label>ملف المضغوط ZIP أو المستند الاسترشادي *</label>
+                        <input type="file" id="tmpl-file-input" accept=".zip,.docx,.pdf">
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>أو الصق النص الاسترشادي للمعاينة الفورية وتنقية البيانات الخاصة:</label>
+                    <textarea id="tmpl-raw-text" rows="4" placeholder="الصق النص هنا لاستخراج الهيكل النمطي وتنقية الأسماء والأرقام إلى مساحات فارغة..."></textarea>
+                </div>
+                <div id="tmpl-pdf-review-slot"></div>
+                <div id="tmpl-word-review-box" class="analysis-block warning-block" hidden style="margin:12px 0;">
+                    <strong>مراجعة نص Word قبل إيداع النموذج</strong>
+                    <p id="tmpl-word-review-status">قارن النص المستخرج بالمستند الأصلي، وصححه هنا عند الحاجة.</p>
+                    <textarea id="tmpl-word-review-text" rows="12" dir="auto" disabled style="width:100%;box-sizing:border-box;"></textarea>
+                    <label><input type="checkbox" id="tmpl-word-review-confirm" disabled> راجعت أو صححت النص بمقابلته بملف Word الأصلي.</label>
+                </div>
+                <button type="button" id="btn-submit-tmpl-upload" class="btn-primary-action">
+                    ⚙️ فحص محتويات الملف، فرز الهيكل، وتطبيق التنقية الآمنة
+                </button>
+                <div id="tmpl-sanitized-preview" style="display: none; margin-top: 15px; background: #fff; border: 1px solid #cbd5d8; padding: 12px; border-radius: 8px;"></div>
+            </div>
+
+            <!-- لوحة 2: استعراض النماذج الاسترشادية -->
+            <div id="tmpl-browse-pane" style="margin-bottom: 20px;">
+                <h3 class="promo-section-heading">استعراض النماذج الاسترشادية المودعة</h3>
+                <div class="form-grid-2" style="margin-bottom: 15px;">
+                    <div class="input-group" style="margin-bottom: 0;">
+                        <label>بحث في النماذج</label>
+                        <input type="text" id="tmpl-search-input" placeholder="ابحث باسم أو هيكل النموذج...">
+                    </div>
+                    <div class="input-group" style="margin-bottom: 0;">
+                        <label>التصنيف الرئيسي</label>
+                        <select id="tmpl-filter-select" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;">
+                            <option value="">جميع التصنيفات</option>
+                            <option value="نماذج الفحوص">نماذج الفحوص</option>
+                            <option value="نماذج الإحصائيات الشهرية">نماذج الإحصائيات الشهرية</option>
+                            <option value="نماذج تقارير الترقيات السنوية">نماذج تقارير الترقيات السنوية</option>
+                            <option value="نماذج المكاتبات والطلبات">نماذج المكاتبات والطلبات</option>
+                        </select>
+                    </div>
+                    <div class="input-group" style="margin-bottom: 0;">
+                        <label>حالة المراجعة البشرية</label>
+                        <select id="tmpl-filter-review" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;">
+                            <option value="">كل حالات المراجعة</option>
+                            <option value="pending">بانتظار مراجعة الأصل</option>
+                            <option value="approved">اعتماد بشري مسجل</option>
+                            <option value="experimental">تدريبي أو تجريبي مستبعد</option>
+                            <option value="inactive">غير نشط</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="tmpl-review-summary" role="status" aria-live="polite" style="font-size:13px;color:#5b6b70;margin:-4px 0 12px;"></div>
+                <div id="tmpl-cards-container"></div>
+            </div>
+
+            <!-- لوحة 3: إدارة النماذج المودعة والتحديث -->
+            <div id="tmpl-manage-pane" class="analysis-block warning-block" style="display: none; margin-bottom: 20px;">
+                <h3 class="promo-section-heading">3. إدارة النماذج المودعة وتحديث إصداراتها</h3>
+                <p style="color: #6c7a80; font-size: 13px; margin-bottom: 15px;">
+                    التحكم في اعتماد النماذج ومقارنة الإصدارات الجديدة بالنماذج السابقة دون التأثير على المذكرات المعتمدة سابقاً.
+                </p>
+                <div id="tmpl-manage-list-container"></div>
+            </div>
+
+        </div>
+    </div>
+</section>
+
+        </main>
+    </div>
+
+    <!-- نافذة المعاينة المنبثقة (Modal) -->
+    <div id="item-modal" class="modal-overlay">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 id="modal-title">معاينة المستند</h3>
+                <button class="modal-close-btn" id="close-modal-btn">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="modal-meta-box">
+                    <div class="modal-meta-row">
+                        <span>نوع العمل:</span>
+                        <p id="modal-category">-</p>
+                    </div>
+                    <div class="modal-meta-row">
+                        <span>رقم المرجع / التاريخ:</span>
+                        <p id="modal-ref">-</p>
+                    </div>
+                    <div class="modal-meta-row">
+                        <span>الفرع / التصنيف:</span>
+                        <p id="modal-branch">-</p>
+                    </div>
+                </div>
+                <h4 style="color: #16323c; margin-bottom: 10px; font-size: 15px;">محتوى التفاصيل والمذكرة:</h4>
+                <div id="modal-content" class="modal-content-text">
+                    <!-- محتوى المستند الكامل يظهر هنا -->
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="modal-btn-print" onclick="document.body.classList.add('print-modal-only'); window.print();">طباعة المستند</button>
+            </div>
+        </div>
+    </div>
+    <script src="js/toast.js"></script>
+    <script src="js/categories.js"></script>
+    <script src="js/a11y.js"></script>
+    <script src="js/lan-pairing.js"></script>
+    <script src="js/model-controls.js"></script>
+    <script src="js/shared.js"></script>
+    <script src="js/parts/s01_vault_health_and_core.js"></script>
+    <script src="js/parts/s02_inspections_analysis.js"></script>
+    <script src="js/parts/s03_monthly_stats.js"></script>
+    <script src="js/parts/s04_promotion_reports.js"></script>
+    <script src="js/parts/s05_correspondence.js"></script>
+    <script src="js/parts/s06_search_and_saved_work.js"></script>
+    <script src="js/parts/s07_legal_and_templates_overview.js"></script>
+    <script src="js/parts/s08_legal_library_database.js"></script>
+    <script src="js/parts/s09_templates_library.js"></script>
+</body>
+</html>
