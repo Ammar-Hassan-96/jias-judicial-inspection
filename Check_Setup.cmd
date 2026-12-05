@@ -45,13 +45,18 @@ if exist ".venv\Scripts\python.exe" (
 echo.
 
 echo [3] القراءة العربية
+set "PF86=%ProgramFiles(x86)%"
 if exist "%~dp0Tesseract-OCR\tesseract.exe" (
   set "TESS=%~sdp0Tesseract-OCR\tesseract.exe"
   set "TESSDATA_PREFIX=%~sdp0Tesseract-OCR\tessdata"
 ) else if exist "C:\Program Files\Tesseract-OCR\tesseract.exe" (
   set "TESS=C:\Program Files\Tesseract-OCR\tesseract.exe"
+) else if exist "%PF86%\Tesseract-OCR\tesseract.exe" (
+  set "TESS=%PF86%\Tesseract-OCR\tesseract.exe"
+) else if exist "%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe" (
+  set "TESS=%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe"
 ) else (
-  set "TESS="
+  for /f "delims=" %%P in ('where tesseract.exe 2^>nul') do if not defined TESS set "TESS=%%~fP"
 )
 if defined TESS (
   set "TESSVER="

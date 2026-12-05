@@ -10,7 +10,9 @@ title تجهيز الذكاء الاصطناعي المحلي
 
 set "HERE=%~dp0"
 set "SETUP=%TEMP%\jias_ollama_setup.exe"
+set "UA=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 set "OLLAMAURL=https://ollama.com/download/OllamaSetup.exe"
+set "OLLAMAURL2=https://github.com/ollama/ollama/releases/latest/download/OllamaSetup.exe"
 set "MODEL=qwen2.5:3b"
 set "OLLAMA="
 
@@ -27,11 +29,15 @@ echo الخطوة 1 من 3: تنزيل محرك Ollama، حجمه نحو 2 جي�
 echo لا تغلق النافذة. قد يستغرق التنزيل ربع ساعة أو أكثر حسب سرعة الإنترنت.
 echo.
 if exist "%SETUP%" del /q "%SETUP%" >nul 2>nul
-curl.exe -L --fail --retry 2 -o "%SETUP%" "%OLLAMAURL%"
-if errorlevel 1 goto dl_fail
-if not exist "%SETUP%" goto dl_fail
-for %%A in ("%SETUP%") do set "SETUPSIZE=%%~zA"
-if %SETUPSIZE% LSS 200000000 goto dl_fail
+set "GOT="
+curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 20 -A "%UA%" -o "%SETUP%" "%OLLAMAURL%"
+if exist "%SETUP%" for %%A in ("%SETUP%") do if %%~zA GEQ 200000000 set "GOT=1"
+if not defined GOT (
+  echo تعذّر المصدر الأول، أجرّب مصدر GitHub مباشرة...
+  curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 20 -A "%UA%" -o "%SETUP%" "%OLLAMAURL2%"
+  if exist "%SETUP%" for %%A in ("%SETUP%") do if %%~zA GEQ 200000000 set "GOT=1"
+)
+if not defined GOT goto dl_fail
 
 echo.
 echo الخطوة 2 من 3: التثبيت الصامت. لا تظهر أي شاشات.
@@ -94,8 +100,9 @@ exit /b 0
 :dl_fail
 echo.
 echo تعذّر تنزيل Ollama. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.
-echo وإن كان الإنترنت مقطوعًا عندك، نزّله من حاسوب آخر من هذا الرابط:
+echo وإن كان الإنترنت مقطوعًا عندك، نزّله من حاسوب آخر من أحد هذين الرابطين:
 echo    %OLLAMAURL%
+echo    %OLLAMAURL2%
 echo وثبّته على هذا الجهاز، ثم شغّل هذا الملف مرة أخرى.
 echo.
 pause
