@@ -552,13 +552,46 @@ def init_db():
 
 init_db()
 
-# إزالة طبقة قانون الترقيات (أُلغيت بطلب الجهة): لا تُودع نصوص مواد في المكتبة ولا يبقى جدول سجلاتها.
+# إزالة طبقة قانون الترقيات (أُلغيت بطلب الجهة): تُحذف السجلات الخمسة التي كان البرنامج يودعها بنفسه
+# فقط، ويُطابق العنوان وبصمة المحتوى معًا. أي مرجع أودعه المستخدم — ولو بنفس النوع والتصنيف — يبقى كما هو.
+# وتعمل مرة واحدة فقط، بعلامة محفوظة في قاعدة البيانات.
+_REMOVED_LAW_LAYER_SEED = [
+    ("المادة 49 من قانون السلطة القضائية 46 لسنة 1972 — الترقية والكفاية الممتازة",
+     "aa3a5b7af03997799c28564f7a57e3b33bcf1b91128e30f89a9305540f0f85df"),
+    ("المادة 78 من قانون السلطة القضائية 46 لسنة 1972 — إدارة التفتيش وتقدير الكفاية",
+     "879eb472aa6278a3315d1f1d2231c340e1cecce7ac87841cf378ab749f251099"),
+    ("المادة 79 من قانون السلطة القضائية 46 لسنة 1972 — الإخطار بالتقدير والتظلم والتخطي",
+     "e3a7280421f52e5c8c8f1fb64eb914469367bc899663af4af2d196e358e8f39d"),
+    ("المادة 80 من قانون السلطة القضائية 46 لسنة 1972 — تقديم التظلم",
+     "2792eb26ace39825226a8cf14c539d97ff8c445385ed17f9d005a32ee60a64ff"),
+    ("المادة 81 من قانون السلطة القضائية 46 لسنة 1972 — الفصل في التظلم",
+     "4980e57cb5bb17fffdc116836637220d936e80ca5cd4639203feb53b5deb68bf"),
+]
+_REMOVED_LAW_LAYER_MARK = "removed_promotion_law_layer_v1"
+_REMOVED_LAW_LAYER_SUB = "قانون السلطة القضائية 46 لسنة 1972"
+
+
 def _remove_promotion_law_layer():
     conn = sqlite3.connect(DB_NAME)
     try:
-        conn.execute("DELETE FROM reference_docs WHERE doc_type='نص قانوني' AND sub_category='قانون السلطة القضائية 46 لسنة 1972'")
+        conn.execute("CREATE TABLE IF NOT EXISTS app_seed_state (seed_key TEXT PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        if conn.execute("SELECT 1 FROM app_seed_state WHERE seed_key=?", (_REMOVED_LAW_LAYER_MARK,)).fetchone():
+            return
+        for title, digest in _REMOVED_LAW_LAYER_SEED:
+            row = conn.execute(
+                "SELECT id, content FROM reference_docs WHERE title=? AND doc_type='نص قانوني' AND sub_category=?",
+                (title, _REMOVED_LAW_LAYER_SUB)).fetchone()
+            if not row:
+                continue
+            if hashlib.sha256((row[1] or "").encode("utf-8")).hexdigest() != digest:
+                continue   # النص تغيّر عن الذي ودّعه البرنامج: ليس سجلنا، فلا يُمس
+            conn.execute("DELETE FROM reference_docs WHERE id=?", (row[0],))
         conn.execute("DROP TABLE IF EXISTS promotion_law_records")
+        conn.execute("INSERT INTO app_seed_state (seed_key) VALUES (?)", (_REMOVED_LAW_LAYER_MARK,))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
