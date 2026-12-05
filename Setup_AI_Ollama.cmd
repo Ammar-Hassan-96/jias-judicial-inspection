@@ -1,61 +1,103 @@
 @echo off
-rem تجهيز محرك الذكاء المحلي Ollama وتنزيل النموذج بخطوة واحدة.
-rem يحتاج إنترنت مرة واحدة لتنزيل المحرك والنموذج (النموذج نحو 2 جيجابايت).
+rem تجهيز الذكاء الاصطناعي المحلي بخطوة واحدة:
+rem 1) ينزّل Ollama ويثبته صامتًا إن لم يكن مثبتًا.
+rem 2) ينزّل النموذج qwen2.5:3b.
+rem 3) يتحقق من عمله. يحتاج إنترنت مرة واحدة.
 setlocal
 cd /d "%~dp0"
 chcp 65001 >nul
 title تجهيز الذكاء الاصطناعي المحلي
 
-set "OLLAMA="
-if exist "%~dp0ollama\ollama.exe" set "OLLAMA=%~dp0ollama\ollama.exe"
-if not defined OLLAMA where ollama.exe >nul 2>nul && set "OLLAMA=ollama.exe"
-
-if not defined OLLAMA (
-  echo.
-  echo محرك Ollama غير مثبت على هذا الجهاز.
-  echo سأفتح صفحة التنزيل الآن. نزّل الملف وثبّته، ثم شغّل هذا الملف مرة أخرى.
-  echo.
-  start "" "https://ollama.com/download/windows"
-  pause
-  exit /b 1
-)
-
-echo.
-echo وجدت Ollama. جارٍ التأكد أنه يعمل...
-if defined OLLAMA_MODELS set "OLLAMA_MODELS=%OLLAMA_MODELS%"
-start "" /B "%OLLAMA%" serve >nul 2>nul
-timeout /t 3 >nul
-
+set "HERE=%~dp0"
+set "SETUP=%TEMP%\jias_ollama_setup.exe"
+set "OLLAMAURL=https://ollama.com/download/OllamaSetup.exe"
 set "MODEL=qwen2.5:3b"
+set "OLLAMA="
+
+if exist "%HERE%ollama\ollama.exe" set "OLLAMA=%HERE%ollama\ollama.exe"
+if defined OLLAMA goto have
+if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" set "OLLAMA=%LOCALAPPDATA%\Programs\Ollama\ollama.exe"
+if defined OLLAMA goto have
+where ollama.exe >nul 2>nul
+if not errorlevel 1 set "OLLAMA=ollama.exe"
+if defined OLLAMA goto have
+
 echo.
-echo جارٍ تنزيل النموذج %MODEL% (نحو 2 جيجابايت). قد يستغرق من دقائق إلى ربع ساعة حسب الإنترنت.
+echo الخطوة 1 من 3: تنزيل محرك Ollama، حجمه نحو 2 جيجابايت.
+echo لا تغلق النافذة. قد يستغرق التنزيل ربع ساعة أو أكثر حسب سرعة الإنترنت.
+echo.
+if exist "%SETUP%" del /q "%SETUP%" >nul 2>nul
+curl.exe -L --fail --retry 2 -o "%SETUP%" "%OLLAMAURL%"
+if errorlevel 1 goto dl_fail
+if not exist "%SETUP%" goto dl_fail
+for %%A in ("%SETUP%") do set "SETUPSIZE=%%~zA"
+if %SETUPSIZE% LSS 200000000 goto dl_fail
+
+echo.
+echo الخطوة 2 من 3: التثبيت الصامت. لا تظهر أي شاشات.
+echo.
+start /wait "" "%SETUP%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
+timeout /t 8 >nul
+if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" set "OLLAMA=%LOCALAPPDATA%\Programs\Ollama\ollama.exe"
+if defined OLLAMA goto have
+
+echo.
+echo لم أجد Ollama بعد التثبيت الصامت. سأفتح المثبت العادي، اضغط Install ثم Finish.
+echo.
+start /wait "" "%SETUP%"
+if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" set "OLLAMA=%LOCALAPPDATA%\Programs\Ollama\ollama.exe"
+if defined OLLAMA goto have
+echo.
+echo لم يكتمل تثبيت Ollama. أعد تشغيل الجهاز ثم شغّل هذا الملف مرة أخرى.
+echo.
+pause
+exit /b 1
+
+:have
+echo.
+echo وجدت Ollama في: %OLLAMA%
+echo جارٍ تشغيله في الخلفية...
+start "" /B "%OLLAMA%" serve >nul 2>nul
+timeout /t 5 >nul
+
+echo.
+echo الخطوة 3 من 3: تنزيل النموذج %MODEL%، حجمه نحو 2 جيجابايت.
 echo لا تغلق النافذة.
 echo.
 "%OLLAMA%" pull %MODEL%
-if errorlevel 1 (
-  echo.
-  echo تعذّر تنزيل النموذج. تأكد من الإنترنت ومن أن Ollama يعمل، ثم أعد المحاولة.
-  echo.
-  pause
-  exit /b 1
-)
+if errorlevel 1 goto model_fail
 
 echo.
-echo جارٍ التحقق من النموذج...
-"%OLLAMA%" list | findstr /C:"qwen2.5" >nul
-if errorlevel 1 (
-  echo.
-  echo نزل النموذج لكنه لا يظهر في القائمة. أعد تشغيل الجهاز ثم شغّل هذا الملف مرة أخرى.
-  echo.
-  pause
-  exit /b 1
-)
+echo التحقق من النموذج...
+"%OLLAMA%" list > "%TEMP%\jias_ollama_list.txt" 2>nul
+findstr /C:"qwen2.5" "%TEMP%\jias_ollama_list.txt" >nul
+if errorlevel 1 goto model_fail
+del /q "%TEMP%\jias_ollama_list.txt" >nul 2>nul
 
 echo.
 echo تم. الذكاء الاصطناعي المحلي جاهز.
 echo افتح البرنامج، ثم صفحة «جاهزية التشغيل المحلي»، واختر النموذج.
-echo إن كان جهازك 16 جيجابايت أو أكثر وتريد نموذجًا أدق: افتح هذا الملف بالنص
+echo وإن كان جهازك 16 جيجابايت أو أكثر وتريد نموذجًا أدق: افتح هذا الملف بالنص
 echo وغيّر السطر set "MODEL=qwen2.5:3b" إلى qwen2.5:7b ثم شغّله.
 echo.
 pause
-endlocal
+exit /b 0
+
+:dl_fail
+echo.
+echo تعذّر تنزيل Ollama. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.
+echo وإن كان الإنترنت مقطوعًا عندك، نزّله من حاسوب آخر من هذا الرابط:
+echo    %OLLAMAURL%
+echo وثبّته على هذا الجهاز، ثم شغّل هذا الملف مرة أخرى.
+echo.
+pause
+exit /b 1
+
+:model_fail
+echo.
+echo نزل Ollama لكن النموذج لم يكتمل.
+echo تأكد من الإنترنت ومن أن Ollama يعمل، ثم شغّل هذا الملف مرة أخرى.
+echo وإن تكرر الخطأ: افتح نافذة أوامر واكتب: ollama pull %MODEL%
+echo.
+pause
+exit /b 1
