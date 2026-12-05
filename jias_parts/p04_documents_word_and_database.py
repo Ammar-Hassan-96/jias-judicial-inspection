@@ -126,6 +126,19 @@ def init_db():
 
 init_db()
 
+# إزالة طبقة قانون الترقيات (أُلغيت بطلب الجهة): لا تُودع نصوص مواد في المكتبة ولا يبقى جدول سجلاتها.
+def _remove_promotion_law_layer():
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        conn.execute("DELETE FROM reference_docs WHERE doc_type='نص قانوني' AND sub_category='قانون السلطة القضائية 46 لسنة 1972'")
+        conn.execute("DROP TABLE IF EXISTS promotion_law_records")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+_remove_promotion_law_layer()
+
 def _insert_reference_sources(conn, reference_id: int, sources: list[dict]) -> None:
     for source in sources:
         payload = bytes(source.get("file_bytes") or b"")

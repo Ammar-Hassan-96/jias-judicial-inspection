@@ -254,31 +254,8 @@ input,select,textarea{border-color:#dbe3ec!important;border-radius:10px;backgrou
 @media(max-width:780px){.inspection-tabs-group{overflow-x:auto;flex-wrap:nowrap}.tab-btn{white-space:nowrap}}
 
 /* ===== طبقة القانون في الترقيات (اتجاه C: لوحة عمل حديثة) ===== */
-.law-article-tag{display:inline-block;margin-inline-start:8px;padding:2px 8px;border-radius:999px;background:#eef4f3;color:#20635c;font-size:12px;font-weight:700;border:1px solid #d5e5e2}
-.law-verdict{margin:0 0 6px;padding:10px 14px;border-radius:10px;font-weight:700;border:1px solid #d5e5e2;background:#f4f8f7;color:#1f4f4a}
-.law-verdict.is-pass{background:#eaf6ef;border-color:#bfe3cc;color:#1d6b3f}
-.law-verdict.is-fail{background:#fdf0ef;border-color:#f2cdc9;color:#8f2f27}
-.law-verdict.is-open{background:#fdf7e8;border-color:#f0e0b6;color:#7a5a12}
-.law-citation{margin:0 0 10px;color:#5c6b70;font-size:13px}
-.law-check-list{display:grid;gap:8px;margin-top:8px}
-.law-check-row{padding:10px 12px;border:1px solid #e1e8eb;border-radius:10px;background:#fff}
-.law-check-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-weight:600;color:#22333a}
-.law-check-row small{display:block;margin-top:4px;color:#5c6b70}
-.law-undetermined .law-check-row{background:#fdf9ee;border-color:#f0e0b6}
-.law-blockers .law-check-row{background:#fdf0ef;border-color:#f2cdc9}
-.law-deadline-list{display:grid;gap:6px}
-.law-deadline-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:9px 12px;border:1px solid #e1e8eb;border-radius:10px;background:#fff}
-.law-deadline-row small{color:#5c6b70}
 .law-due-date{margin-inline-start:auto;color:#20635c}
-.law-open-note{margin:6px 0 0;color:#7a5a12;font-size:13px}
-.law-alert-overdue{background:#fdf0ef;border-color:#f2cdc9}
-.law-alert-due_soon{background:#fdf7e8;border-color:#f0e0b6}
-.law-alert-undetermined{background:#f7f9fa;border-color:#e1e8eb}
-.law-alert-state{font-weight:700;color:#4a5c63}
 /* عدّاد المهل المستحقة في الشريط العلوي */
-.law-alert-badge{border:1px solid #f2cdc9;background:#fdf0ef;color:#8f2f27;font-weight:700;border-radius:999px;padding:7px 14px;cursor:pointer}
-.law-alert-badge.is-soon{border-color:#f0e0b6;background:#fdf7e8;color:#7a5a12}
-.law-alert-badge[hidden]{display:none}
 .memo-item{padding:12px 14px;border:1px solid #e1e8eb;border-radius:10px;background:#fff;margin-top:10px}
 .memo-item-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline;color:#22333a}
 .memo-part{margin:6px 0 0;color:#41525a;line-height:1.8}

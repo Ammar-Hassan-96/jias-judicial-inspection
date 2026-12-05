@@ -89,8 +89,6 @@
             </div>
 
             <div class="nav-action">
-                <button id="law-alert-badge" class="law-alert-badge" type="button" hidden
-                        title="تنبيهات المهل القانونية المستحقة">تنبيهات متأخرة: 0</button>
                 <button id="lock-btn">قفل الخزنة</button>
                 <button id="install-app-btn">تثبيت التطبيق</button>
             </div>
@@ -696,61 +694,6 @@
 
                         <!-- ================= المرحلة 2: إيداع الكشوف وتفريغها وصدر التقرير ================= -->
 
-                        <!-- طبقة القانون: م49 الكفاية الممتازة، م79 سبب التخطي، م78-81 المهل -->
-                        <div id="promo-law-card" class="center-card" style="margin-top: 22px; text-align: right;">
-                            <h3 class="promo-section-heading" style="margin-top:0;">طبقة القانون — الترقية والتخطي والمهل (قانون السلطة القضائية 46 لسنة 1972)</h3>
-                            <p style="color:#5c6b70; margin:6px 0 14px;">كل نتيجة هنا منسوبة إلى مادتها. ما لا يحسمه النص يظهر «يحتاج تحديدًا من الجهة» ولا يُملأ تلقائيًا.</p>
-
-                            <div class="form-grid-2">
-                                <div class="input-group">
-                                    <label>التقدير الأقدم</label>
-                                    <select id="law-grade-oldest" class="stat-select"><option value="">—</option><option>كفء</option><option>فوق المتوسط</option><option>متوسط</option><option>أقل من المتوسط</option></select>
-                                </div>
-                                <div class="input-group">
-                                    <label>التقدير قبل الأخير</label>
-                                    <select id="law-grade-prev" class="stat-select"><option value="">—</option><option>كفء</option><option>فوق المتوسط</option><option>متوسط</option><option>أقل من المتوسط</option></select>
-                                </div>
-                                <div class="input-group">
-                                    <label>مدة الخدمة في الدرجة (بالسنوات)</label>
-                                    <input type="number" id="law-years-in-grade" step="0.5" min="0" placeholder="مثال: 3">
-                                </div>
-                                <div class="input-group">
-                                    <label>آخر تقدير</label>
-                                    <select id="law-grade-last" class="stat-select"><option value="">—</option><option>كفء</option><option>فوق المتوسط</option><option>متوسط</option><option>أقل من المتوسط</option></select>
-                                </div>
-                            </div>
-                            <button type="button" id="law-check-eligibility" class="btn-primary-action" style="margin-top:6px;">فحص شرط الكفاية الممتازة (م49)</button>
-                            <div id="law-eligibility-output" class="output-content" style="margin-top:14px;"></div>
-
-                            <hr style="border:none;border-top:1px solid #e1e8eb;margin:20px 0;">
-                            <div class="input-group">
-                                <label>سبب التخطي (م79) — لا يُقبل تخطٍّ بلا سبب مكتوب</label>
-                                <input type="text" id="law-skip-reason" placeholder="اكتب سبب التخطي كما سيُبلَّغ به العضو">
-                            </div>
-                            <button type="button" id="law-save-skip" class="btn-secondary-outline" style="margin-top:6px;">تسجيل سبب التخطي ومهلته</button>
-                            <div id="law-skip-output" class="output-content" style="margin-top:12px;"></div>
-
-                            <hr style="border:none;border-top:1px solid #e1e8eb;margin:20px 0;">
-                            <h4 style="margin:0 0 8px;">المهل القانونية</h4>
-                            <div class="input-group">
-                                <label>تاريخ انتهاء التفتيش (لحساب تاريخ إيداع التقرير)</label>
-                                <input type="date" id="law-inspection-end">
-                            </div>
-                            <div id="law-deadlines-list" style="margin-top:10px;"></div>
-                            <div class="input-group" style="margin-top:12px;">
-                                <label>تاريخ الإخطار (بتقدير الكفاية أو بالتخطي) — لحساب مهلة التظلم</label>
-                                <input type="date" id="law-notice-date">
-                            </div>
-                            <button type="button" id="law-save-record" class="btn-primary-action" style="margin-top:6px;">حفظ سجل الكفاية والمهل</button>
-                            <div id="law-save-output" class="output-content" style="margin-top:10px;"></div>
-
-                            <hr style="border:none;border-top:1px solid #e1e8eb;margin:20px 0;">
-                            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                                <h4 style="margin:0;">التنبيهات المستحقة</h4>
-                                <button type="button" id="law-alerts-refresh" class="btn-secondary-outline">تحديث التنبيهات</button>
-                            </div>
-                            <div id="law-alerts-list" style="margin-top:10px;"><small style="color:#5c6b70;">لم تُحمَّل التنبيهات بعد.</small></div>
-                        </div>
                         <div id="promo-step-2" class="promo-step-pane" style="display: none;">
                             <h3 class="promo-section-heading">2. إيداع الكشوف الواردة من النيابة وتفريغها (حتى 15 كشفاً)</h3>
                             <div class="upload-box">

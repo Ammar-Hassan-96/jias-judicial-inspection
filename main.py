@@ -21,7 +21,6 @@ PARTS = [
     "p11_numeric_checks",
     "p11_project_review",
     "p13_inspection_records",
-    "p14_promotion_law_layer",
     "p15_memo_documents",
     "p12_templates_list_and_static_serving"
 ]

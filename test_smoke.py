@@ -39,8 +39,8 @@ def run():
         assert health.status_code==200 and health.json()['database_encrypted'] is True, health.text
         assert health.json()['active_legal_reference_count']==0, health.json()
         assert health.json()['active_reference_template_count']==0, health.json()
-        # الخزنة الجديدة تحتوي نصوص قانون السلطة القضائية (م49، 78-81) بانتظار الاعتماد البشري، ولا شيء غيرها
-        assert health.json()['pending_legal_reference_count']==5, health.json()
+        # الخزنة الجديدة تبدأ فارغة: لا تُودع نصوص قانونية تلقائيًا، ولا شيء غيرها
+        assert health.json()['pending_legal_reference_count']==0, health.json()
         assert health.json()['pending_reference_template_count']==0, health.json()
         assert c.get('/api/search',headers=h).status_code == 200
         saved=c.post('/api/items',headers=h,json={'category':'فحص تجريبي','title':'قضية افتراضية','content':'نص للاختبار'})
