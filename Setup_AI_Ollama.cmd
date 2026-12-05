@@ -58,7 +58,15 @@ echo.
 echo وجدت Ollama في: %OLLAMA%
 echo جارٍ تشغيله في الخلفية...
 start "" /B "%OLLAMA%" serve >nul 2>nul
+set "TRIES=0"
+:wait_srv
+"%OLLAMA%" list >nul 2>nul
+if not errorlevel 1 goto srv_ok
+set /a TRIES+=1
+if %TRIES% GEQ 8 goto srv_ok
 timeout /t 5 >nul
+goto wait_srv
+:srv_ok
 
 echo.
 echo الخطوة 3 من 3: تنزيل النموذج %MODEL%، حجمه نحو 2 جيجابايت.
