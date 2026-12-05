@@ -17,6 +17,7 @@ echo  3  تجهيز الذكاء الاصطناعي (ينزّل Ollama والن�
 echo  4  فحص التجهيز على هذا الجهاز
 echo  5  نسخة احتياطية للخزنة
 echo  6  تثبيت متطلبات التشغيل (مرة واحدة، يحتاج إنترنت)
+echo  7  تشغيل مع فتح البرنامج على الهاتف أو التابلت (نفس شبكة الواي فاي)
 echo  0  خروج
 echo.
 set "CHOICE="
@@ -28,6 +29,7 @@ if "%CHOICE%"=="3" goto ai
 if "%CHOICE%"=="4" goto check
 if "%CHOICE%"=="5" goto backup
 if "%CHOICE%"=="6" goto reqs
+if "%CHOICE%"=="7" goto wifi
 if "%CHOICE%"=="0" goto end
 echo اختيار غير معروف. اكتب رقمًا من القائمة.
 timeout /t 2 >nul
@@ -60,6 +62,10 @@ goto menu
 :reqs
 call "%~dp0Install_Requirements.cmd"
 goto menu
+
+:wifi
+call "%~dp0Run_WiFi.cmd"
+goto end
 
 :needreqs
 echo.

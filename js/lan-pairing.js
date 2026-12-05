@@ -28,7 +28,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     let status = {};
     try { status = await (await fetch("/api/lan/status")).json(); } catch (e) { return; }
     const bar = document.querySelector("#main-screen .nav-action");
-    if (!status.lan_enabled || !bar) return;
+    if (!bar) return;
+    if (!status.lan_enabled) {
+        // Small hint only: explains the existing feature, changes nothing.
+        const hint = document.createElement("button");
+        hint.type = "button"; hint.id = "lan-hint-btn"; hint.textContent = "فتح على الهاتف أو التابلت؟";
+        hint.addEventListener("click", () => {
+            window.jiasToast("لفتح البرنامج على الهاتف أو التابلت:\n1) أغلق البرنامج.\n2) شغّل START_HERE واختر 7.\n" +
+                "3) اتبع العنوان ورمز الاقتران في النافذة السوداء.\nالجهاز لازم يكون على نفس شبكة الواي فاي.");
+        });
+        bar.prepend(hint);
+        return;
+    }
     const btn = document.createElement("button");
     btn.type = "button"; btn.id = "new-pair-code-btn"; btn.textContent = "رمز اقتران جديد";
     btn.addEventListener("click", async () => {
