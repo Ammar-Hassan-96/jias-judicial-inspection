@@ -653,3 +653,48 @@ def init_stats_db():
     conn.commit()
     conn.close()
 
+# ================= المرجع المعتمد: التعليمات القضائية للنيابة الإدارية (قرار 30 لسنة 2024) =================
+_SEED_DIR = os.path.join(BASE_DIR, "reference_seed")
+_SEED_KEY = "administrative_prosecution_judicial_instructions_30_2024"
+_SEED_TITLE = "التعليمات القضائية للنيابة الإدارية — قرار رئيس هيئة النيابة الإدارية رقم 30 لسنة 2024"
+_SEED_SUB = "قرار رئيس هيئة النيابة الإدارية رقم 30 لسنة 2024"
+_SEED_PDF = "judicial_instructions_30_2024.pdf"
+_SEED_TEXT = "judicial_instructions_30_2024.txt"
+_SEED_ORIGINAL_NAME = "التعليمات القضائية للنيابة الإدارية - قرار 30 لسنة 2024.pdf"
+
+
+def seed_approved_judicial_instructions() -> None:
+    """يضيف المرجع المعتمد مرة واحدة فقط، بنصه وصفحاته وبالملف الأصلي كما هو. لا يعيد الإضافة بعد حذفه."""
+    pdf_path = os.path.join(_SEED_DIR, _SEED_PDF)
+    text_path = os.path.join(_SEED_DIR, _SEED_TEXT)
+    if not (os.path.isfile(pdf_path) and os.path.isfile(text_path)):
+        return
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS app_seed_state (seed_key TEXT PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        if conn.execute("SELECT 1 FROM app_seed_state WHERE seed_key=?", (_SEED_KEY,)).fetchone():
+            return
+        with open(text_path, encoding="utf-8") as fh:
+            content = fh.read().strip()
+        with open(pdf_path, "rb") as fh:
+            file_bytes = fh.read()
+        cursor = conn.execute("""
+            INSERT INTO reference_docs (doc_type, sub_category, title, content, topic_tags, effective_from, is_approved)
+            VALUES ('تعليمات قضائية', ?, ?, ?, ?, ?, 1)
+        """, (_SEED_SUB, _SEED_TITLE, content, "تعليمات قضائية، نيابة إدارية، تحقيق، تأديب", "2024-02-01"))
+        _insert_reference_sources(conn, cursor.lastrowid, [{
+            "filename": _SEED_ORIGINAL_NAME,
+            "mime_type": "application/pdf",
+            "sha256": hashlib.sha256(file_bytes).hexdigest(),
+            "file_bytes": file_bytes,
+        }])
+        conn.execute("INSERT INTO app_seed_state (seed_key) VALUES (?)", (_SEED_KEY,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+seed_approved_judicial_instructions()

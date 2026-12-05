@@ -27,6 +27,7 @@ datas = [
     (os.path.join(BASE, "js"), "js"),
     (os.path.join(BASE, "fonts"), "fonts"),
     (os.path.join(BASE, "jias_parts"), "jias_parts"),
+    (os.path.join(BASE, "reference_seed"), "reference_seed"),
 ]
 
 for doc in glob.glob(os.path.join(BASE, "*.txt")):

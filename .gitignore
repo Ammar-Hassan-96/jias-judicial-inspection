@@ -20,6 +20,8 @@ vault/
 uploads/
 *.pdf
 !qa_fixtures/*.pdf
+# المرجع المعتمد المضمّن (وثيقة رسمية منشورة، وليست ملف قضية)
+!reference_seed/judicial_instructions_30_2024.pdf
 
 # أدوات خارجية تُثبَّت على الجهاز ولا تُخزَّن في المستودع
 Tesseract-OCR/

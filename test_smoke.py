@@ -37,9 +37,9 @@ def run():
         h={'X-Vault-Token': token}
         health=c.get('/api/system/health',headers=h)
         assert health.status_code==200 and health.json()['database_encrypted'] is True, health.text
-        assert health.json()['active_legal_reference_count']==0, health.json()
+        assert health.json()['active_legal_reference_count']==1, health.json()
         assert health.json()['active_reference_template_count']==0, health.json()
-        # الخزنة الجديدة تبدأ فارغة: لا تُودع نصوص قانونية تلقائيًا، ولا شيء غيرها
+        # الخزنة الجديدة تبدأ بالمرجع المعتمد الوحيد (تعليمات النيابة الإدارية 30/2024)، ولا شيء غير ذلك معلّقًا
         assert health.json()['pending_legal_reference_count']==0, health.json()
         assert health.json()['pending_reference_template_count']==0, health.json()
         assert c.get('/api/search',headers=h).status_code == 200
@@ -85,7 +85,8 @@ def run():
             json={'approved':True,'confirm_reviewed':True})
         assert approved.status_code==200, approved.text
         health=c.get('/api/system/health',headers=h)
-        assert health.json()['active_legal_reference_count']==1, health.json()
+        # المرجع المضمّن المعتمد + المرجع الذي اعتمدناه الآن = 2
+        assert health.json()['active_legal_reference_count']==2, health.json()
         assert c.get('/api/references/list',headers=h).status_code==200
         r=c.post('/api/inspections/export-docx',headers=h,data={'title':'فحص تجريبي','content':'نص مذكرات عربي'})
         assert r.status_code==200 and r.content[:2]==b'PK', r.text[:200] if not r.content.startswith(b'PK') else 'not docx'

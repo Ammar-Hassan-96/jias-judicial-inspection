@@ -74,19 +74,39 @@ async def judicial_assistant(request: Request):
                              "text": (r[4] or "")[:400]})
     # The legal library and approved forms are always searched, alongside the open file.
     lib_chunks = []
+    # التقطيع يحترم علامات الصفحات [صفحة N]، ويغطي المرجع كله لا أول صفحاته فقط،
+    # حتى يُنسب كل مقطع إلى صفحته (المصدر ورقم الصفحة مع كل معلومة).
     for r in lib_rows:
-        parts = [p.strip() for p in re.split(r"\n+", r[4] or "") if len(p.strip()) >= 40][:20]
-        for part in parts:
-            lib_chunks.append((r, part))
+        content = r[4] or ""
+        page_parts = re.split(r"\[صفحة\s*(\d+)\]", content)
+        segments = []
+        if len(page_parts) > 1:
+            segments.append((None, page_parts[0]))
+            for idx in range(1, len(page_parts) - 1, 2):
+                segments.append((page_parts[idx].strip(), page_parts[idx + 1]))
+        else:
+            segments.append((None, content))
+        for page_no, body in segments:
+            blocks = [b.strip() for b in re.split(r"\n\s*\n", body) if len(b.strip()) >= 40]
+            if not blocks and body.strip():
+                blocks = [body.strip()]
+            for block in blocks:
+                lib_chunks.append((r, block, page_no))
+        if len(lib_chunks) > 1200:
+            break
     if lib_chunks:
         for i, _ in _as.retrieval.rank([f"{c[0][3]} {c[1]}" for c in lib_chunks], question, k=3):
-            r, chunk = lib_chunks[i]
+            r, chunk, page_no = lib_chunks[i]
             source = f"مكتبة قانونية: {r[3]}"
             if r[1] and r[1] != "مرجع قانوني مودع للمراجعة":
                 source += f" — {r[1]}"
             if r[2]:
                 source += f" ({r[2]})"
+            if page_no:
+                source += f" — صفحة {page_no}"
             passage = {"source": source, "text": chunk[:600], "library": True}
+            if page_no:
+                passage["page"] = page_no
             article = _first_article(chunk) or _first_article(r[3])   # العنوان يحمل رقم المادة غالبًا
             if article:
                 passage["article"] = article

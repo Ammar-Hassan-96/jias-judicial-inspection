@@ -1851,6 +1851,51 @@ def init_stats_db():
     conn.commit()
     conn.close()
 
+# ================= المرجع المعتمد: التعليمات القضائية للنيابة الإدارية (قرار 30 لسنة 2024) =================
+_SEED_DIR = os.path.join(BASE_DIR, "reference_seed")
+_SEED_KEY = "administrative_prosecution_judicial_instructions_30_2024"
+_SEED_TITLE = "التعليمات القضائية للنيابة الإدارية — قرار رئيس هيئة النيابة الإدارية رقم 30 لسنة 2024"
+_SEED_SUB = "قرار رئيس هيئة النيابة الإدارية رقم 30 لسنة 2024"
+_SEED_PDF = "judicial_instructions_30_2024.pdf"
+_SEED_TEXT = "judicial_instructions_30_2024.txt"
+_SEED_ORIGINAL_NAME = "التعليمات القضائية للنيابة الإدارية - قرار 30 لسنة 2024.pdf"
+
+
+def seed_approved_judicial_instructions() -> None:
+    """يضيف المرجع المعتمد مرة واحدة فقط، بنصه وصفحاته وبالملف الأصلي كما هو. لا يعيد الإضافة بعد حذفه."""
+    pdf_path = os.path.join(_SEED_DIR, _SEED_PDF)
+    text_path = os.path.join(_SEED_DIR, _SEED_TEXT)
+    if not (os.path.isfile(pdf_path) and os.path.isfile(text_path)):
+        return
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS app_seed_state (seed_key TEXT PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        if conn.execute("SELECT 1 FROM app_seed_state WHERE seed_key=?", (_SEED_KEY,)).fetchone():
+            return
+        with open(text_path, encoding="utf-8") as fh:
+            content = fh.read().strip()
+        with open(pdf_path, "rb") as fh:
+            file_bytes = fh.read()
+        cursor = conn.execute("""
+            INSERT INTO reference_docs (doc_type, sub_category, title, content, topic_tags, effective_from, is_approved)
+            VALUES ('تعليمات قضائية', ?, ?, ?, ?, ?, 1)
+        """, (_SEED_SUB, _SEED_TITLE, content, "تعليمات قضائية، نيابة إدارية، تحقيق، تأديب", "2024-02-01"))
+        _insert_reference_sources(conn, cursor.lastrowid, [{
+            "filename": _SEED_ORIGINAL_NAME,
+            "mime_type": "application/pdf",
+            "sha256": hashlib.sha256(file_bytes).hexdigest(),
+            "file_bytes": file_bytes,
+        }])
+        conn.execute("INSERT INTO app_seed_state (seed_key) VALUES (?)", (_SEED_KEY,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+seed_approved_judicial_instructions()
 import numeric_audit
 init_stats_db()
 
@@ -4617,19 +4662,39 @@ async def judicial_assistant(request: Request):
                              "text": (r[4] or "")[:400]})
     # The legal library and approved forms are always searched, alongside the open file.
     lib_chunks = []
+    # التقطيع يحترم علامات الصفحات [صفحة N]، ويغطي المرجع كله لا أول صفحاته فقط،
+    # حتى يُنسب كل مقطع إلى صفحته (المصدر ورقم الصفحة مع كل معلومة).
     for r in lib_rows:
-        parts = [p.strip() for p in re.split(r"\n+", r[4] or "") if len(p.strip()) >= 40][:20]
-        for part in parts:
-            lib_chunks.append((r, part))
+        content = r[4] or ""
+        page_parts = re.split(r"\[صفحة\s*(\d+)\]", content)
+        segments = []
+        if len(page_parts) > 1:
+            segments.append((None, page_parts[0]))
+            for idx in range(1, len(page_parts) - 1, 2):
+                segments.append((page_parts[idx].strip(), page_parts[idx + 1]))
+        else:
+            segments.append((None, content))
+        for page_no, body in segments:
+            blocks = [b.strip() for b in re.split(r"\n\s*\n", body) if len(b.strip()) >= 40]
+            if not blocks and body.strip():
+                blocks = [body.strip()]
+            for block in blocks:
+                lib_chunks.append((r, block, page_no))
+        if len(lib_chunks) > 1200:
+            break
     if lib_chunks:
         for i, _ in _as.retrieval.rank([f"{c[0][3]} {c[1]}" for c in lib_chunks], question, k=3):
-            r, chunk = lib_chunks[i]
+            r, chunk, page_no = lib_chunks[i]
             source = f"مكتبة قانونية: {r[3]}"
             if r[1] and r[1] != "مرجع قانوني مودع للمراجعة":
                 source += f" — {r[1]}"
             if r[2]:
                 source += f" ({r[2]})"
+            if page_no:
+                source += f" — صفحة {page_no}"
             passage = {"source": source, "text": chunk[:600], "library": True}
+            if page_no:
+                passage["page"] = page_no
             article = _first_article(chunk) or _first_article(r[3])   # العنوان يحمل رقم المادة غالبًا
             if article:
                 passage["article"] = article
