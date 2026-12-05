@@ -403,11 +403,11 @@
                     <div>
                         <input type="text" id="dm-before" placeholder="العبارة التي تصححها" maxlength="200">
                         <input type="text" id="dm-after" placeholder="العبارة التي تعتمدها" maxlength="200">
-                        <button type="button" id="dm-add-replace">حفظ تصحيح</button>
+                        <button type="button" id="dm-add-replace">حفظ التصحيح</button>
                     </div>
                     <div>
                         <input type="text" id="dm-style" placeholder="قاعدة أسلوب عامة، مثل: ابدأ الرأي بعبارة «يرى الفاحص»" maxlength="200" style="min-width:60%">
-                        <button type="button" id="dm-add-style">حفظ قاعدة أسلوب</button>
+                        <button type="button" id="dm-add-style">حفظ قاعدة الأسلوب</button>
                     </div>
                     <div style="margin:6px 0">
                         <button type="button" id="dm-apply">طبّق تفضيلاتي على المسودة</button>
@@ -419,7 +419,7 @@
                 </details>
                 
                 <div class="draft-actions">
-                    <button type="button" id="save-insp-memo-btn" disabled class="btn-save-success">💾 حفظ مسودة الفحص التجريبية</button>
+                    <button type="button" id="save-insp-memo-btn" disabled class="btn-save-success">💾 حفظ مسودة الفحص</button>
                     <button type="button" id="export-word-btn" class="btn-secondary-outline">📥 تصدير كملف Word (.docx)</button>
                     <button type="button" id="print-memo-btn" class="btn-secondary-outline">🖨 طباعة المسودة</button>
                 </div>
@@ -580,7 +580,7 @@
                 <textarea id="stat-letter-editor" rows="12" class="legal-editor" placeholder="ستظهر هنا المكاتبة الرسمية جاهزة للطباعة والتصدير بصيغة Word..."></textarea>
 
                 <div class="draft-actions">
-                    <button type="button" id="save-stat-report-btn" class="btn-save-success">💾 اعتماد وحفظ التقرير والمكاتبة في السجل التاريخي</button>
+                    <button type="button" id="save-stat-report-btn" class="btn-save-success">✅ اعتماد التقرير وحفظه</button>
                     <button type="button" id="print-stat-btn" class="btn-secondary-outline">🖨 طباعة التقرير والمكاتبة</button>
                     <button type="button" id="export-stat-word-btn" class="btn-secondary-outline">📥 تصدير المكاتبة بصيغة Word (.docx)</button>
                     <button type="button" id="export-stat-report-word-btn" class="btn-secondary-outline">📄 تقرير الشهر كاملًا بصيغة Word (من السجل المحفوظ)</button>
@@ -689,7 +689,7 @@
 
                             <div style="display: flex; gap: 12px; margin-top: 20px;">
                                 <button type="button" id="btn-save-promo-workspace" class="btn-primary-action" style="margin-top: 0;">
-                                    💾 حفظ بيانات العضو وتهيئة مساحة العمل
+                                    💾 حفظ بيانات العضو
                                 </button>
                             </div>
                         </div>
@@ -777,7 +777,7 @@
                                 <div class="table-responsive" id="promo-sheets-table-container"></div>
 
                                 <button type="button" id="btn-approve-sheets-preamble" class="btn-save-success" style="width: 100%; margin-top: 15px;">
-                                    ✅ اعتماد بيانات الكشوف وإنشاء مسودة أولية لصدر التقرير فقط
+                                    ✅ اعتماد بيانات الكشوف
                                 </button>
                             </div>
 
@@ -821,7 +821,7 @@
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
                                 <h3 class="promo-section-heading" style="margin-bottom: 0;">4. بطاقات الفحص الإجرائي والموضوعي للقضايا</h3>
                                 <button type="button" id="btn-analyze-all-promo-cases" class="btn-search-action">
-                                    حفظ نطاق الفحص وتحليل القضايا المختارة
+                                    حفظ نطاق الفحص
                                 </button>
                             </div>
                             <div id="promo-cases-analysis-cards">
@@ -886,7 +886,7 @@
                                     راجعت أصول القضايا والمآخذ ومشروع التقرير.
                                 </label>
                                 <button type="button" id="btn-final-approve-promo" class="btn-save-success">
-                                    ✅ الاعتماد النهائي وحفظ التقرير وسجل المصادر في المنظومة
+                                    ✅ اعتماد التقرير وسجل المصادر
                                 </button>
                                 <button type="button" id="btn-export-promo-word" class="btn-secondary-outline">
                                     📥 تصدير التقرير بصيغة Word (.docx) مع سجل المصادر
@@ -995,7 +995,7 @@
                                 <div id="ltr-model-reason-box" class="analysis-block" style="display: none; font-size: 14px;"></div>
 
                                 <button type="button" id="btn-ltr-save-step1" class="btn-primary-action">
-                                    💾 حفظ بيانات المكاتبة والانتقال لإيداع المستندات
+                                    💾 حفظ بيانات المكاتبة
                                 </button>
                             </div>
 
@@ -1056,7 +1056,7 @@
                                 <textarea id="ltr-draft-editor" rows="16" class="legal-editor" placeholder="سيظهر هنا نص مشروع المكاتبة الرسمية..."></textarea>
                                 <div class="draft-actions">
                                     <button type="button" id="btn-ltr-to-review" class="btn-primary-action" style="margin-top: 0;">
-                                        ➡️ حفظ التعديلات والانتقال للمراجعة والاعتماد
+                                        ➡️ حفظ التعديلات
                                     </button>
                                 </div>
                             </div>
@@ -1070,7 +1070,7 @@
                                 </div>
                                 <div class="draft-actions">
                                     <button type="button" id="btn-ltr-finalize" class="btn-save-success">
-                                        ✅ اعتماد المكاتبة وحفظها مع المستندات وسجل التعديلات
+                                        ✅ اعتماد المكاتبة
                                     </button>
                                     <button type="button" id="btn-ltr-export-word" class="btn-secondary-outline">
                                         📥 تصدير المكاتبة بصيغة Word (.docx)
@@ -1129,7 +1129,7 @@
                                     <textarea id="req-demands" rows="3" placeholder="حدد الطلبات الختامية أو ما يلتمسه مقدم الطلب..."></textarea>
                                 </div>
                                 <button type="button" id="btn-req-save-step1" class="btn-primary-action">
-                                    💾 حفظ بيانات الطلب والانتقال لإيداع أصل الطلب والمستندات
+                                    💾 حفظ بيانات الطلب
                                 </button>
                             </div>
 
@@ -1244,7 +1244,7 @@
                                 </div>
                                 <div class="draft-actions">
                                     <button type="button" id="btn-req-finalize" class="btn-save-success">
-                                        ✅ اعتماد المحرر وحفظه مع الطلب ومستنداته وسجل المراجعة
+                                        ✅ اعتماد المحرر
                                     </button>
                                     <button type="button" id="btn-req-export-word" class="btn-secondary-outline">
                                         📥 تصدير المحرر بصيغة Word (.docx)
@@ -1330,7 +1330,7 @@
                             <label>التوقيع</label>
                             <input type="text" id="memo-signature" placeholder="الاسم والوظيفة">
                         </div>
-                        <button type="button" id="memo-save-btn" class="btn-primary-action">حفظ المذكرة بأجزائها</button>
+                        <button type="button" id="memo-save-btn" class="btn-primary-action">💾 حفظ المذكرة</button>
                         <div id="memo-save-output" class="output-content" style="margin-top:10px;"></div>
                     </div>
                     <div class="memos-card">
