@@ -1903,7 +1903,9 @@ def _prepare_tesseract():
             raise HTTPException(status_code=503, detail="برنامج Tesseract غير مثبت على الجهاز أو غير مضاف إلى PATH. ثبّته ثم أعد فتح نافذة التشغيل (cmd).")
         if "ara" not in langs:
             raise HTTPException(status_code=503, detail="حزمة اللغة العربية (ara) غير مثبتة في Tesseract. أعد تثبيته واختر Arabic من Additional language data.")
-        _OCR_LANG = "ara+eng" if "eng" in langs else "ara"
+        # القراءة بالعربية وحدها أدق كثيرًا من خلط الإنجليزية: نموذج eng يقرأ
+        # الحروف العربية المتصلة كحروف لاتينية فيُفسد الكلمة كلها.
+        _OCR_LANG = "ara"
         _TESS_READY = True
     return pytesseract, Image
 
@@ -1997,6 +1999,15 @@ def _ocr_image_with_confidence(img_bytes: bytes) -> tuple[str, dict]:
     confident_ratio = sum(value >= 50 for value in confidences) / len(confidences) if confidences else 0.0
     try:
         gray = img.convert("L")
+        # قياس تغطية الحبر معاير على نحو 1500 بكسل عرضًا. الدقة العالية تُظهر
+        # خطوط الجداول وحدود الخلايا كحبر إضافي، فترفع الرفض بلا سبب.
+        metric_scale = min(1.0, 1500.0 / max(1, gray.width))
+        if metric_scale < 1.0:
+            gray = gray.resize((max(1, int(gray.width * metric_scale)),
+                                max(1, int(gray.height * metric_scale))))
+            word_boxes = [(int(left * metric_scale), int(top * metric_scale),
+                           max(1, int(width * metric_scale)), max(1, int(height * metric_scale)))
+                          for left, top, width, height in word_boxes]
         histogram = gray.histogram()
         total_dark = sum(histogram[:128])
         dark_ratio = total_dark / max(1, gray.width * gray.height)
@@ -2004,7 +2015,11 @@ def _ocr_image_with_confidence(img_bytes: bytes) -> tuple[str, dict]:
         for left, top, width, height in word_boxes:
             if width <= 0 or height <= 0:
                 continue
-            box_hist = gray.crop((left, top, left + width, top + height)).histogram()
+            # هامش صغير حول كل كلمة: الحروف العربية الرقيقة قد تسقط خارج الصندوق
+            # عند الدقة العالية، فيبدو الحبر غير مغطى مع أن الكلمة قُرئت.
+            pad = max(2, int(height * 0.15))
+            box_hist = gray.crop((max(0, left - pad), max(0, top - pad),
+                                  left + width + pad, top + height + pad)).histogram()
             covered_dark += sum(box_hist[:128])
         ink_coverage = min(1.0, covered_dark / total_dark) if total_dark else 1.0
         table_detected = _detect_table_grid(gray)
@@ -2131,18 +2146,93 @@ def _pdf_page_has_substantial_image(page) -> bool:
     except Exception:
         return False
 
+def _otsu_threshold(gray) -> int:
+    """يحسب حد الفصل بين الحبر والورق من توزيع الإضاءة (طريقة Otsu)."""
+    histogram = gray.histogram()
+    total = sum(histogram)
+    if not total:
+        return 200
+    total_sum = sum(level * count for level, count in enumerate(histogram))
+    sum_back, weight_back, best, threshold = 0.0, 0, -1.0, 200
+    for level in range(256):
+        weight_back += histogram[level]
+        if weight_back == 0:
+            continue
+        weight_fore = total - weight_back
+        if weight_fore == 0:
+            break
+        sum_back += level * histogram[level]
+        mean_back = sum_back / weight_back
+        mean_fore = (total_sum - sum_back) / weight_fore
+        between = weight_back * weight_fore * (mean_back - mean_fore) ** 2
+        if between > best:
+            best, threshold = between, level
+    return threshold
+
+
+def _estimate_skew_angle(gray) -> float:
+    """يقدّر ميل الصفحة بالدرجات من نسخة مصغّرة، بتكلفة منخفضة على الصفحات الكبيرة."""
+    try:
+        from PIL import Image as _PILImage
+        sample = gray.copy()
+        sample.thumbnail((700, 1000))
+        ink = sample.point(lambda v: 0 if v < 160 else 255)
+        best_angle, best_score = 0.0, -1.0
+        for step in range(-6, 7):
+            angle = step * 0.5
+            rotated = ink.rotate(angle, resample=_PILImage.BILINEAR, fillcolor=255)
+            rotated = rotated.point(lambda v: 0 if v < 128 else 255)
+            width = rotated.width
+            data = rotated.tobytes()
+            counts = [data[row * width:(row + 1) * width].count(0) for row in range(rotated.height)]
+            score = sum(count * count for count in counts) / max(1, rotated.height)
+            if score > best_score:
+                best_score, best_angle = score, angle
+        return best_angle
+    except Exception:
+        return 0.0
+
+
+def _preprocess_for_ocr(image):
+    """يهيّئ صورة الصفحة قبل القراءة: تباين، إزالة ضوضاء، تعديل ميل، وضوح، ثم فصل الحبر عن الورق."""
+    from PIL import Image as _PILImage
+    from PIL import ImageFilter, ImageOps
+    gray = image.convert("L") if image.mode != "L" else image
+    gray = ImageOps.autocontrast(gray, cutoff=1)
+    gray = gray.filter(ImageFilter.MedianFilter(3))
+    angle = _estimate_skew_angle(gray)
+    if abs(angle) >= 0.5:
+        gray = gray.rotate(angle, resample=_PILImage.BICUBIC, fillcolor=255)
+    gray = gray.filter(ImageFilter.UnsharpMask(radius=1.2, percent=140, threshold=3))
+    threshold = _otsu_threshold(gray)
+    return gray.point(lambda value: 255 if value > threshold else 0)
+
+
 def _ocr_page_best_effort(page) -> tuple[str, dict]:
     """Try a readable local render first, then a sharper/higher-DPI retry if needed."""
     attempts = []
     max_ocr_pixels = 18_000_000
     page_area = max(1.0, float(page.rect.width * page.rect.height))
-    for dpi in (180, 240):
+    # 300 نقطة/بوصة هو الحد الأدنى المقبول للخط العربي المطبوع؛ 180 كانت تُسقط
+    # نقاط الحروف وتخلط الكلمات. تُجرّب الصفحة كما هي، ثم بعد تحسين الصورة،
+    # ثم بدقة أعلى، ويُختار أفضل ناتج بالثقة والتغطية.
+    for dpi, enhance in ((300, False), (400, False), (300, True)):
         try:
             scale = dpi / 72.0
             if page_area * scale * scale > max_ocr_pixels:
                 scale = (max_ocr_pixels / page_area) ** 0.5
             pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-            recognized, confidence = _ocr_image_with_confidence(pix.tobytes("png"))
+            image_bytes = pix.tobytes("png")
+            if enhance:
+                try:
+                    from PIL import Image as _PILImage
+                    prepared = _preprocess_for_ocr(_PILImage.open(io.BytesIO(image_bytes)))
+                    buffer = io.BytesIO()
+                    prepared.save(buffer, format="PNG")
+                    image_bytes = buffer.getvalue()
+                except Exception:
+                    pass
+            recognized, confidence = _ocr_image_with_confidence(image_bytes)
             confidence["_scale"] = scale
             attempts.append((recognized, confidence))
             if _ocr_confidence_acceptable(confidence):
