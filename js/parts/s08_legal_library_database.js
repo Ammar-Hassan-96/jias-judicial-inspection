@@ -716,7 +716,9 @@ async function openLibraryMap() {
         const summary = document.getElementById("legal-map-summary");
         if (summary) {
             const ocrMissing = Number(data.ocr_missing_count || 0);
+            const readingNow = Number(data.reading_pending_count || 0);
             summary.textContent = `${data.document_count} مرجع في المكتبة؛ ${data.unit_count} وحدة مفهرسة آليًا؛ ${data.unmapped_count} مرجع بلا خريطة.`
+                + (readingNow ? ` ${readingNow} ملف قيد القراءة الآن.` : "")
                 + (ocrMissing ? ` ${ocrMissing} ملفات محتاجة قارئ OCR عربي غير متسطب على هذا الجهاز، فتُقرأ بعد تثبيته.` : "");
         }
         if (list) {

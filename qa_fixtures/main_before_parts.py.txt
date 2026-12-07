@@ -6087,6 +6087,43 @@ def _init_library_index():
 _init_library_index()
 
 
+def index_reference_from_best_text(ref_id: int) -> int:
+    """يبني وحدات السجل من أفضل نص متاح: المخزّن أو المستخرج آليًا.
+
+    المستورد كما هو لا نص مخزّن له، فكان يبقى بلا وحدات ولا خريطة رغم أن نصه موجود.
+    """
+    ref_id = int(ref_id)
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(content,''), COALESCE(doc_code,''), COALESCE(title,''), "
+            "COALESCE(folder_path,'') FROM reference_docs WHERE id=?", (ref_id,)).fetchone()
+        if not row:
+            return 0
+        content, doc_code, title, folder_path = row
+        text = content or ""
+        if not text.strip():
+            derived = conn.execute(
+                "SELECT COALESCE(text,'') FROM reference_derived_text WHERE reference_id=? "
+                "AND status='ready' AND COALESCE(text,'') <> '' ORDER BY id DESC LIMIT 1", (ref_id,)).fetchone()
+            text = (derived[0] if derived else "") or ""
+        if not text.strip():
+            return 0
+        conn.execute("UPDATE reference_docs SET search_blob=? WHERE id=?",
+                     (_library_search_blob(doc_code, title, folder_path, text), ref_id))
+        units = store_reference_units(conn, ref_id, text)
+        conn.commit()
+        return int(units)
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return 0
+    finally:
+        conn.close()
+
+
 def _backfill_library_index():
     """كود لكل سجل قديم، ونص بحث موحّد، وخريطة مواد — مرة واحدة، دون المساس بأي نص."""
     conn = sqlite3.connect(DB_NAME)
@@ -6242,9 +6279,16 @@ def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
                 "WHERE status IN ('pending','retry')").fetchall()}
         except Exception:
             pending_ids = set()
+        try:
+            # ملفات محتاجة قارئ OCR غير متسطب: تُقال بالكلام بدل صفر صامت في الخريطة
+            ocr_missing_ids = {int(d[0]) for d in conn.execute(
+                "SELECT DISTINCT reference_id FROM reference_derived_text "
+                "WHERE status='retry' AND COALESCE(note,'') LIKE '%OCR%'").fetchall()}
+        except Exception:
+            ocr_missing_ids = set()
     finally:
         conn.close()
-    docs, total_units, unmapped, no_map, pending = [], 0, 0, 0, 0
+    docs, total_units, unmapped, no_map, pending, ocr_missing = [], 0, 0, 0, 0, 0
     for row in rows:
         if "نموذج استرشادي" in (row[4] or ""):
             continue
@@ -6256,6 +6300,8 @@ def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
         # كان يظهر «0 حرف» و«بلا خريطة» ويُطلب إعادة إيداعه، وهي نصيحة لا تُغيّر شيئًا.
         chars = stored_chars or derived_chars
         text_source = "stored" if stored_chars else ("derived" if derived_chars else "none")
+        if chars == 0 and int(row[0]) in ocr_missing_ids:
+            ocr_missing += 1
         if chars == 0 and int(row[0]) in pending_ids:
             pending += 1
         elif chars == 0:
@@ -6273,6 +6319,7 @@ def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
                      "mapped": units > 0})
     return {"document_count": len(docs), "unit_count": total_units,
             "unmapped_count": unmapped, "no_map_count": no_map, "reading_pending_count": pending,
+            "ocr_missing_count": ocr_missing,
             "documents": docs[:max(1, min(limit, 500))]}
 
 
@@ -6603,6 +6650,8 @@ def drop_zip_review(token: str):
 import threading
 
 DERIVED_OCR_ENABLED = os.environ.get("JIAS_DERIVED_OCR", "1").strip().lower() not in ("0", "false", "no", "off", "")
+OCR_UNAVAILABLE_NOTE = "يحتاج قارئ OCR عربي غير متسطب على هذا الجهاز"
+_OCR_ONLY_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"}
 DERIVED_OCR_IDLE_SECONDS = max(5, int(os.environ.get("JIAS_DERIVED_OCR_IDLE_SECONDS", "20")))
 DERIVED_OCR_PAUSE_SECONDS = max(60, int(os.environ.get("JIAS_DERIVED_OCR_PAUSE_SECONDS", "600")))
 _DERIVED_OCR_LOCK = threading.Lock()
@@ -6819,7 +6868,34 @@ def _requeue_missing_derived(conn=None) -> int:
             conn.close()
     if queued:
         _ensure_derived_ocr_worker()
+    try:
+        _index_records_without_units()
+    except Exception:
+        pass
     return queued
+
+
+def _index_records_without_units(limit: int = 60) -> int:
+    """سجلات لها نص ولا وحدات لها (استيراد قديم): تُفهرس بلا انتظار أي زر."""
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        rows = conn.execute(
+            "SELECT r.id FROM reference_docs r WHERE "
+            "(COALESCE(r.content,'') <> '' OR EXISTS (SELECT 1 FROM reference_derived_text d "
+            "WHERE d.reference_id=r.id AND d.status='ready' AND COALESCE(d.text,'') <> '')) "
+            "AND NOT EXISTS (SELECT 1 FROM reference_units u WHERE u.reference_id=r.id) "
+            "ORDER BY r.id LIMIT ?", (max(1, int(limit)),)).fetchall()
+    except Exception:
+        return 0
+    finally:
+        if conn is not None:
+            conn.close()
+    done = 0
+    for (ref_id,) in rows:
+        if index_reference_from_best_text(int(ref_id)):
+            done += 1
+    return done
 
 
 def _derived_text_for_reference(reference_id: int) -> dict:
@@ -6870,6 +6946,11 @@ def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> N
              _norm_search_text(text) if text else "",
              datetime.now().isoformat(timespec="seconds"), row_id))
         if reference_id:
+            if status == "ready":
+                try:
+                    index_reference_from_best_text(reference_id)   # وحدات وخريطة من النص الذي وصل
+                except Exception:
+                    pass
             if status in _DERIVED_FAILED_STATES:
                 conn.execute(
                     "UPDATE reference_docs SET is_approved=0 WHERE id=? AND COALESCE(import_mode,'')='as-is'",
@@ -6900,11 +6981,18 @@ def _derived_ocr_once(limit: int = 1) -> int:
     if not rows:
         return 0
     handled = 0
+    ocr_skipped = 0
+    ocr_down = False
     for row_id, reference_id, filename, payload in rows:
         handled += 1
         ext = os.path.splitext(str(filename or ""))[1].lower()
         if not payload:
             _derived_mark(row_id, "no_file", "الملف الأصلي غير موجود في المخزن")
+            continue
+        if ocr_down and ext in _OCR_ONLY_EXTS:
+            # صور فقط: لا فائدة من إعادة المحاولة في هذه الجولة، والباقي يكمل
+            _derived_mark(row_id, "retry", OCR_UNAVAILABLE_NOTE)
+            ocr_skipped += 1
             continue
         if ext not in DEPOSIT_ALLOWED_EXTS:
             _derived_mark(row_id, "unsupported", f"لا يمكن استخراج نص من صيغة {ext or 'بلا امتداد'}")
@@ -6913,10 +7001,12 @@ def _derived_ocr_once(limit: int = 1) -> int:
             text, _diagnostics = extract_document_for_deposit(bytes(payload), filename)
         except HTTPException as exc:
             if exc.status_code == 503:
-                # Tesseract أو حزمة العربية غير متاحة: أوقف الطابور بدل تكرار الفشل على كل ملف
-                _derived_mark(row_id, "retry", str(exc.detail))
-                _DERIVED_OCR_PAUSE_UNTIL[0] = time.time() + DERIVED_OCR_PAUSE_SECONDS
-                break
+                # قارئ OCR غير متاح: نتخطى هذا الملف ونكمل الباقي. التوقف عند أول ملف
+                # كان يحجب نص كل الملفات النصية التي بعده في الطابور.
+                _derived_mark(row_id, "retry", OCR_UNAVAILABLE_NOTE)
+                ocr_skipped += 1
+                ocr_down = True
+                continue
             _derived_mark(row_id, "failed", str(exc.detail))
             continue
         except Exception as exc:
@@ -6926,13 +7016,17 @@ def _derived_ocr_once(limit: int = 1) -> int:
             _derived_mark(row_id, "no_text", "لم ينتج استخراج آلي نصًا")
             continue
         _derived_mark(row_id, "ready", "", text)
+    if ocr_skipped and ocr_skipped == handled:
+        # لا شيء غير الصور في هذه الجولة: نمنح الطابور راحة بدل الدوران بلا نهاية
+        _DERIVED_OCR_PAUSE_UNTIL[0] = time.time() + DERIVED_OCR_PAUSE_SECONDS
     return handled
 
 
 def _derived_ocr_loop() -> None:
     while True:
         try:
-            if _derived_ocr_once() == 0:
+            # دفعة لا ملف واحد: ملف ممسوح في أول الطابور كان يحجب كل ما بعده
+            if _derived_ocr_once(limit=25) == 0:
                 time.sleep(DERIVED_OCR_IDLE_SECONDS)
         except Exception:
             time.sleep(DERIVED_OCR_IDLE_SECONDS)

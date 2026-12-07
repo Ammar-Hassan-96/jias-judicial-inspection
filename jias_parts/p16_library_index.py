@@ -138,6 +138,43 @@ def _init_library_index():
 _init_library_index()
 
 
+def index_reference_from_best_text(ref_id: int) -> int:
+    """يبني وحدات السجل من أفضل نص متاح: المخزّن أو المستخرج آليًا.
+
+    المستورد كما هو لا نص مخزّن له، فكان يبقى بلا وحدات ولا خريطة رغم أن نصه موجود.
+    """
+    ref_id = int(ref_id)
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(content,''), COALESCE(doc_code,''), COALESCE(title,''), "
+            "COALESCE(folder_path,'') FROM reference_docs WHERE id=?", (ref_id,)).fetchone()
+        if not row:
+            return 0
+        content, doc_code, title, folder_path = row
+        text = content or ""
+        if not text.strip():
+            derived = conn.execute(
+                "SELECT COALESCE(text,'') FROM reference_derived_text WHERE reference_id=? "
+                "AND status='ready' AND COALESCE(text,'') <> '' ORDER BY id DESC LIMIT 1", (ref_id,)).fetchone()
+            text = (derived[0] if derived else "") or ""
+        if not text.strip():
+            return 0
+        conn.execute("UPDATE reference_docs SET search_blob=? WHERE id=?",
+                     (_library_search_blob(doc_code, title, folder_path, text), ref_id))
+        units = store_reference_units(conn, ref_id, text)
+        conn.commit()
+        return int(units)
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return 0
+    finally:
+        conn.close()
+
+
 def _backfill_library_index():
     """كود لكل سجل قديم، ونص بحث موحّد، وخريطة مواد — مرة واحدة، دون المساس بأي نص."""
     conn = sqlite3.connect(DB_NAME)

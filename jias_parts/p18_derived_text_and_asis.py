@@ -228,7 +228,34 @@ def _requeue_missing_derived(conn=None) -> int:
             conn.close()
     if queued:
         _ensure_derived_ocr_worker()
+    try:
+        _index_records_without_units()
+    except Exception:
+        pass
     return queued
+
+
+def _index_records_without_units(limit: int = 60) -> int:
+    """سجلات لها نص ولا وحدات لها (استيراد قديم): تُفهرس بلا انتظار أي زر."""
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        rows = conn.execute(
+            "SELECT r.id FROM reference_docs r WHERE "
+            "(COALESCE(r.content,'') <> '' OR EXISTS (SELECT 1 FROM reference_derived_text d "
+            "WHERE d.reference_id=r.id AND d.status='ready' AND COALESCE(d.text,'') <> '')) "
+            "AND NOT EXISTS (SELECT 1 FROM reference_units u WHERE u.reference_id=r.id) "
+            "ORDER BY r.id LIMIT ?", (max(1, int(limit)),)).fetchall()
+    except Exception:
+        return 0
+    finally:
+        if conn is not None:
+            conn.close()
+    done = 0
+    for (ref_id,) in rows:
+        if index_reference_from_best_text(int(ref_id)):
+            done += 1
+    return done
 
 
 def _derived_text_for_reference(reference_id: int) -> dict:
@@ -279,6 +306,11 @@ def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> N
              _norm_search_text(text) if text else "",
              datetime.now().isoformat(timespec="seconds"), row_id))
         if reference_id:
+            if status == "ready":
+                try:
+                    index_reference_from_best_text(reference_id)   # وحدات وخريطة من النص الذي وصل
+                except Exception:
+                    pass
             if status in _DERIVED_FAILED_STATES:
                 conn.execute(
                     "UPDATE reference_docs SET is_approved=0 WHERE id=? AND COALESCE(import_mode,'')='as-is'",
