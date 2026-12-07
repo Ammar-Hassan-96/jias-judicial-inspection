@@ -35,16 +35,54 @@ def _apply_pdf_review_decisions(extracted: str, decisions: dict) -> str:
         decision = decisions.get(page_number)
         if not decision:
             continue
-        if decision["decision"] == "approved":
+        if decision["decision"] in ("approved", "marks_dismissed"):
             parts[index + 1] = "\n" + decision["text"].strip() + "\n"
         elif decision["decision"] == "ignored":
             parts[index + 1] = "\n"
     required = {int(page) for page, decision in decisions.items()
-                if decision.get("decision") in ("approved", "ignored")}
+                if decision.get("decision") in ("approved", "ignored", "marks_dismissed")}
     missing = sorted(required - present)
     if missing:
         raise HTTPException(status_code=422, detail="تعذر ربط النصوص المصححة بأرقام صفحات PDF: " + ", ".join(map(str, missing)))
     return "".join(parts)
+
+def _marked_pages_in_text(extracted: str, decisions: dict) -> dict:
+    """صفحات ما زالت فيها خانات معلّمة ولم يتجاوزها المراجع صراحةً: {رقم الصفحة: العدد}.
+
+    التجاوز يُحفظ لكل صفحة، فمن قارن الخانة بالصورة وارتضاها لا يُسأل مرتين.
+    """
+    parts = re.split(r"(?m)(^\[صفحة\s+\d+\]\s*$)", extracted or "")
+    out = {}
+    for index in range(1, len(parts), 2):
+        match = re.search(r"\d+", parts[index])
+        if not match:
+            continue
+        page_number = int(match.group())
+        if (decisions.get(page_number) or {}).get("decision") == "marks_dismissed":
+            continue
+        marks = _count_table_marks(parts[index + 1])
+        if marks:
+            out[page_number] = marks
+    return out
+
+
+def _pages_need_review_message(pages, quality) -> str:
+    """رسالة الحجب: كل صفحة وعدد خاناتها المعلّمة، لا «حدث خطأ» بلا اسم ولا عدد."""
+    marked = (quality or {}).get("marked_cells") or {}
+    labels = [f"{p} ({marked[p]} خانة معلّمة)" if marked.get(p) else str(p) for p in sorted(pages)]
+    return ("تحتاج الصفحات التالية نصًا مصححًا أو اختيار تخطي صريح: " + "، ".join(labels) +
+            ". الخانة المعلّمة بعلامة «؟» رقم لم يتأكد القارئ منه: صحّحه في نص الصفحة، "
+            "أو تجاوزه صراحةً بعد مقارنته بالصورة.")
+
+
+def _raise_if_marked_pages(extracted: str, decisions: dict) -> None:
+    left = _marked_pages_in_text(extracted, decisions)
+    if left:
+        raise HTTPException(status_code=422, detail=(
+            "صفحات فيها خانات معلّمة لم يتجاوزها المراجع: " +
+            "، ".join(f"{p} ({n} خانة معلّمة)" for p, n in sorted(left.items())) +
+            ". صحّح الخانات في نص الصفحة أو اضغط «تجاوز العلامات بعد المراجعة»."))
+
 
 def _extract_deposit_pdf_with_review(file_bytes: bytes, filename: str,
                                      session_id: str, owner: str) -> tuple[str, dict]:
@@ -172,7 +210,11 @@ def _build_ocr_result(session: dict, page_number: int, img_bytes: bytes, dpi: in
               "numeric_check": {"count": len(numeric_items),
                                 "disagree": sum(1 for it in numeric_items if not it.get("agree"))},
               "review_required": True}
+    result["marked_cells"] = _count_table_marks(recognized)
     result["color"] = _ocr_result_color(result)
+    if result["marked_cells"]:
+        # خانة معلّمة واحدة تكفي: الصفحة صفراء حتى يقرأها إنسان، ولو كانت الثقة عالية
+        result["color"] = "yellow"
     return result
 
 @app.post("/api/pdf-review/sessions/{session_id}/pages/{page_number}/ocr-auto")
@@ -202,12 +244,15 @@ async def approve_green_pages(session_id: str, request: Request = None):
     doubt stay pending for the human."""
     owner = request.headers.get("X-Vault-Token", "") if request else ""
     session = _get_pdf_review_session(session_id, owner)
-    approved = []
+    approved, kept = [], []
     for page_number, result in sorted(session.get("ocr_results", {}).items()):
         if result.get("color") != "green" or page_number in session.get("decisions", {}):
             continue
         text = (result.get("text") or "").strip()
         if not text:
+            continue
+        if _count_table_marks(text):
+            kept.append(page_number)      # الاعتماد الجماعي لا يتجاوز علامة لم يقرأها إنسان
             continue
         _persist_pdf_page_review(session["sha256"], session["filename"], page_number, "approved", text)
         session["decisions"][page_number] = {
@@ -215,7 +260,8 @@ async def approve_green_pages(session_id: str, request: Request = None):
             "page": page_number, "updated": time.time(),
         }
         approved.append(page_number)
-    return {"source": session["filename"], "approved": approved, "count": len(approved)}
+    return {"source": session["filename"], "approved": approved, "count": len(approved),
+            "kept_for_review": kept}
 
 @app.post("/api/pdf-review/sessions/{session_id}/approve-yellow")
 async def approve_yellow_pages(session_id: str, request: Request = None):
@@ -225,12 +271,15 @@ async def approve_yellow_pages(session_id: str, request: Request = None):
     stay manual, and per-page approve/exclude keeps working after this runs."""
     owner = request.headers.get("X-Vault-Token", "") if request else ""
     session = _get_pdf_review_session(session_id, owner)
-    approved = []
+    approved, kept = [], []
     for page_number, result in sorted(session.get("ocr_results", {}).items()):
         if result.get("color") != "yellow" or page_number in session.get("decisions", {}):
             continue
         text = (result.get("text") or "").strip()
         if not text:
+            continue
+        if _count_table_marks(text):
+            kept.append(page_number)      # الاعتماد الجماعي لا يتجاوز علامة لم يقرأها إنسان
             continue
         _persist_pdf_page_review(session["sha256"], session["filename"], page_number, "approved", text)
         session["decisions"][page_number] = {
@@ -238,7 +287,8 @@ async def approve_yellow_pages(session_id: str, request: Request = None):
             "page": page_number, "updated": time.time(), "bulk": "user_click_reviewed_yellow",
         }
         approved.append(page_number)
-    return {"source": session["filename"], "approved": approved, "count": len(approved)}
+    return {"source": session["filename"], "approved": approved, "count": len(approved),
+            "kept_for_review": kept}
 
 @app.post("/api/pdf-review/sessions/{session_id}/pages/{page_number}/decision")
 async def set_pdf_review_decision(session_id: str, page_number: int, request: Request):
@@ -252,7 +302,7 @@ async def set_pdf_review_decision(session_id: str, page_number: int, request: Re
         raise HTTPException(status_code=400, detail="بيانات قرار الصفحة غير صالحة.") from exc
     decision = body.get("decision")
     text = body.get("text", "")
-    if decision not in ("approved", "ignored", "pending", "native") or not isinstance(text, str) or len(text) > 100_000:
+    if decision not in ("approved", "ignored", "pending", "native", "marks_dismissed") or not isinstance(text, str) or len(text) > 100_000:
         raise HTTPException(status_code=400, detail="اختر اعتماد النص أو استبعاد الترشيح، وبحد أقصى 100 ألف حرف.")
     if decision == "native":
         text = session["native_text"].get(page_number, "")
@@ -264,8 +314,14 @@ async def set_pdf_review_decision(session_id: str, page_number: int, request: Re
         _persist_pdf_page_review(session["sha256"], session["filename"], page_number, "pending")
         return {"source": session["filename"], "page": page_number,
                 "decision": "pending", "characters": 0, "bound_to_original": True}
-    if decision == "approved" and not text.strip():
+    if decision in ("approved", "marks_dismissed") and not text.strip():
         raise HTTPException(status_code=422, detail="لا يمكن اعتماد نص فارغ. استخدم OCR أو أدخل النص يدويًا.")
+    marked = _count_table_marks(text)
+    if decision == "approved" and marked:
+        raise HTTPException(status_code=422, detail=(
+            f"في هذه الصفحة {marked} خانة معلّمة بعلامة «؟» لم يتأكد القارئ من رقمها. "
+            "صحّح الخانات في النص أعلاه، أو اضغط «تجاوز العلامات بعد المراجعة» إن كنت قد "
+            "قارنتها بالصورة وارتضيت بقاءها كما هي."))
     if decision == "ignored":
         text = ""
     _persist_pdf_page_review(session["sha256"], session["filename"], page_number,

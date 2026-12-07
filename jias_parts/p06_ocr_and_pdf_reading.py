@@ -558,6 +558,7 @@ def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
     parts, ocr_pages, unreadable_pages, ocr_pages_without_arabic, blank_pages = [], [], [], [], []
     low_confidence_ocr_pages, ocr_confidence, table_pages = [], {}, []
     numeric_items = []
+    marked_cells = {}
     for page_no, page in enumerate(doc, 1):
         try:
             raw_native_text = page.get_text("text") or ""
@@ -625,6 +626,9 @@ def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
                 unreadable_pages.append(page_no)
         if not page_text.strip() and page_no in unreadable_pages:
             page_text = "[تعذر استخراج نص موثوق؛ راجع صورة الصفحة قبل الاعتماد]"
+        _marks = _count_table_marks(page_text)
+        if _marks:
+            marked_cells[page_no] = _marks
         parts.append(f"[صفحة {page_no}]\n{page_text}")
     return "\n".join(parts), {
         "total_pages": len(doc), "ocr_pages": ocr_pages,
@@ -635,6 +639,7 @@ def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
         "ocr_confidence": ocr_confidence,
         "table_pages": table_pages,
         "numeric_items": numeric_items,
+        "marked_cells": marked_cells,
     }
 
 def _extract_pdf_native_pages(file_bytes: bytes) -> tuple[str, dict]:
@@ -734,6 +739,19 @@ def _persist_pdf_page_review(source_sha256: str, source_name: str, page_number: 
             decision=excluded.decision, reviewed_text=excluded.reviewed_text,
             updated_at=CURRENT_TIMESTAMP""",
             (source_sha256, source_name, page_number, decision, reviewed_text))
+
+def _count_table_marks(text: str) -> int:
+    """عدد الخانات التي علّمها قارئ الأرقام «؟» في نص الصفحة (صفوف الجداول فقط)."""
+    try:
+        import table_digits
+        return table_digits.count_marks(text)
+    except Exception:
+        n = 0
+        for line in (text or "").splitlines():
+            if "|" in line:
+                n += line.count("؟")
+        return n
+
 
 def _scan_pdf_pages(file_bytes: bytes) -> dict:
     try:

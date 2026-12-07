@@ -166,9 +166,10 @@ const pdfCropCanvas = document.getElementById("pdf-crop-canvas");
 const pdfImageStage = document.getElementById("pdf-image-stage");
 const pdfImagePlaceholder = document.getElementById("pdf-image-placeholder");
 const pdfReviewText = document.getElementById("pdf-review-text");
-const pdfReviewButtons = ["pdf-review-zoom-in","pdf-review-zoom-out","pdf-review-rotate","pdf-review-crop-toggle","pdf-review-crop-reset","pdf-review-reset","pdf-review-contrast","pdf-review-deskew","pdf-review-ocr","pdf-review-vision","pdf-review-confirm-native","pdf-review-approve","pdf-review-reset-decision","pdf-review-skip"]
+const pdfReviewButtons = ["pdf-review-zoom-in","pdf-review-zoom-out","pdf-review-rotate","pdf-review-crop-toggle","pdf-review-crop-reset","pdf-review-reset","pdf-review-contrast","pdf-review-deskew","pdf-review-ocr","pdf-review-vision","pdf-review-confirm-native","pdf-review-approve","pdf-review-dismiss-marks","pdf-review-reset-decision","pdf-review-skip"]
     .map(id=>document.getElementById(id)).filter(Boolean);
 function pdfPageNumber(){return Number(pdfReviewPageSelect?.value||0);}
+function updateMarkDismissButton(){const btn=document.getElementById("pdf-review-dismiss-marks");if(!btn)return;const marks=((pdfReviewText&&pdfReviewText.value)||"").match(/؟/g)||[];btn.disabled=!marks.length;}
 function pdfReviewMessage(text,kind=""){if(!pdfReviewStatus)return;pdfReviewStatus.textContent=text;pdfReviewStatus.className=`pdf-review-status${kind?` is-${kind}`:""}`;}
 function resetPdfReview(message="اختر ملف PDF لعرض الصفحات المرشحة."){
     const autoGreenSw=document.getElementById("pdf-review-auto-green");
@@ -617,7 +618,7 @@ function renderPdfReviewCandidates(){
         const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.checked=pdfReviewState.selectedPages.has(row.page);checkbox.setAttribute("aria-label",`تحديد الصفحة ${row.page}`);
         const text=document.createElement("span");const title=document.createElement("strong");title.textContent=`الصفحة ${row.page} — مرشحة للمراجعة`;
         const reason=document.createElement("small");reason.textContent=`سبب الترشيح قبل القراءة: ${row.reasons.join("؛ ")} — النص المضمّن داخل الملف نفسه: ${row.native_chars} محرفًا`;
-        const status=document.createElement("small");const d=pdfReviewState.decisions[row.page]?.decision;status.textContent=d==="approved"?"تمت مراجعة النص واعتماده":d==="ignored"?"استُبعدت الصفحة؛ المسودة الشاملة محجوبة":"بانتظار مراجعة الصفحة";
+        const status=document.createElement("small");const d=pdfReviewState.decisions[row.page]?.decision;status.textContent=d==="approved"?"تمت مراجعة النص واعتماده":d==="marks_dismissed"?"تجاوزتَ علاماتها بعد المراجعة":d==="ignored"?"استُبعدت الصفحة؛ المسودة الشاملة محجوبة":"بانتظار مراجعة الصفحة";
         card.dataset.decision=d||"pending";
         const ocr=pdfReviewState.ocrResults?.[row.page];
         if(ocr&&!d){card.dataset.ocrColor=ocr.color||"red";const badge=document.createElement("small");badge.className="ocr-badge";
@@ -645,7 +646,7 @@ async function loadPdfReviewPage(page){
             pdfReviewButtons.forEach(b=>{if(b.id!=="pdf-review-vision")b.disabled=false;});
             document.getElementById("pdf-review-source-label").textContent=`${pdfReviewState.source} — صفحة ${page}`;
             try{const textRes=await fetch(`/api/pdf-review/sessions/${encodeURIComponent(pdfReviewState.sessionId)}/pages/${page}/text`);const native=await textRes.json();if(!textRes.ok)throw new Error(native.detail||"تعذر استخراج النص الرقمي للمعاينة.");
-                pdfReviewText.value=pdfReviewState.decisions[page]?.decision==="approved"?pdfReviewState.decisions[page].text:(pdfReviewState.ocrResults?.[page]?.text||native.text||"");
+                pdfReviewText.value=(pdfReviewState.decisions[page]?.decision==="approved"||pdfReviewState.decisions[page]?.decision==="marks_dismissed")?pdfReviewState.decisions[page].text:(pdfReviewState.ocrResults?.[page]?.text||native.text||"");updateMarkDismissButton();
                 const nativeButton=document.getElementById("pdf-review-confirm-native");if(nativeButton)nativeButton.disabled=!native.native_usable||pdfReviewState.decisions[page]?.decision==="approved";
                 const resetDecisionButton=document.getElementById("pdf-review-reset-decision");if(resetDecisionButton)resetDecisionButton.disabled=!pdfReviewState.decisions[page];
                 pdfReviewMessage(native.native_usable?`الصورة والنص الرقمي للصفحة ${page} معروضان جنبًا إلى جنب. طابقهما قبل تأكيد النص؛ لم يدخل التحليل بعد.`:`الصورة معروضة. النص الرقمي غير موجود أو مشتبه به؛ استخدم OCR المحلي أو صحح النص يدويًا بعد مقابلة الصورة.` ,native.native_usable?"":"warning");
@@ -700,7 +701,7 @@ pdfCropCanvas?.addEventListener("pointermove",ev=>{if(!pdfReviewTransforms.drag)
 pdfCropCanvas?.addEventListener("pointerup",()=>{pdfReviewTransforms.drag=null;});
 document.getElementById("pdf-review-ocr")?.addEventListener("click",async ev=>{
     const btn=ev.currentTarget;btn.disabled=true;pdfReviewMessage("جارٍ تشغيل OCR العربي على الصورة المحلية...");
-    try{const blob=await pdfCanvasBlob(),fd=new FormData();fd.append("image",blob,"page.png");fd.append("dpi",pdfReviewDpi.value);const res=await fetch(`/api/pdf-review/sessions/${encodeURIComponent(pdfReviewState.sessionId)}/pages/${pdfPageNumber()}/ocr`,{method:"POST",body:fd});const data=await res.json();if(!res.ok)throw new Error(res.__detail||data.detail||"تعذر OCR المحلي.");pdfReviewText.value=data.text||"";pdfReviewState.ocrResults[data.page]=data;renderPdfReviewCandidates();updateApproveGreenButton();const score=data.confidence?.mean_confidence;const scoreNote=Number.isFinite(score)?` تقدير ثقة Tesseract: ${score}/100، وهو مؤشر آلي لا يضمن صحة الكلمات.`:"";const numCheck=data.numeric_check;const numNote=numCheck&&numCheck.count?` الصفحة فيها ${numCheck.count} رقم/تاريخ (${numCheck.disagree||0} منها اختلفت فيه القراءتان): طابق كل رقم بالصورة قبل الاعتماد.`:"";const tableNote=data.confidence&&data.confidence.table_detected?" الصفحة تحتوي جدولًا: راجع كل خانة فيه يدويًا، فقراءة الجداول غير مضمونة.":"";pdfReviewMessage(data.text?(data.confidence_gate_passed?`نتيجة OCR محلية مقترحة للصفحة ${data.page}.${scoreNote}${numNote}${tableNote} طابقها بالصورة وصححها قبل الاعتماد.`:`أنتج OCR نصًا منخفض الثقة للصفحة ${data.page}.${scoreNote}${numNote}${tableNote} لا تعتمده قبل تصحيحه كاملًا بمقابلة الصورة.`):"لم يستخرج OCR نصًا واضحًا. اكتب ما تقرأه يدويًا، أو اترك الجزء غير المقروء دون تخمين.",data.text?"warning":"error");}
+    try{const blob=await pdfCanvasBlob(),fd=new FormData();fd.append("image",blob,"page.png");fd.append("dpi",pdfReviewDpi.value);const res=await fetch(`/api/pdf-review/sessions/${encodeURIComponent(pdfReviewState.sessionId)}/pages/${pdfPageNumber()}/ocr`,{method:"POST",body:fd});const data=await res.json();if(!res.ok)throw new Error(res.__detail||data.detail||"تعذر OCR المحلي.");pdfReviewText.value=data.text||"";updateMarkDismissButton();pdfReviewState.ocrResults[data.page]=data;renderPdfReviewCandidates();updateApproveGreenButton();const score=data.confidence?.mean_confidence;const scoreNote=Number.isFinite(score)?` تقدير ثقة Tesseract: ${score}/100، وهو مؤشر آلي لا يضمن صحة الكلمات.`:"";const numCheck=data.numeric_check;const numNote=numCheck&&numCheck.count?` الصفحة فيها ${numCheck.count} رقم/تاريخ (${numCheck.disagree||0} منها اختلفت فيه القراءتان): طابق كل رقم بالصورة قبل الاعتماد.`:"";const tableNote=data.confidence&&data.confidence.table_detected?" الصفحة تحتوي جدولًا: راجع كل خانة فيه يدويًا، فقراءة الجداول غير مضمونة.":"";pdfReviewMessage(data.text?(data.confidence_gate_passed?`نتيجة OCR محلية مقترحة للصفحة ${data.page}.${scoreNote}${numNote}${tableNote} طابقها بالصورة وصححها قبل الاعتماد.`:`أنتج OCR نصًا منخفض الثقة للصفحة ${data.page}.${scoreNote}${numNote}${tableNote} لا تعتمده قبل تصحيحه كاملًا بمقابلة الصورة.`):"لم يستخرج OCR نصًا واضحًا. اكتب ما تقرأه يدويًا، أو اترك الجزء غير المقروء دون تخمين.",data.text?"warning":"error");}
     catch(error){pdfReviewMessage(error.message||"تعذر تشغيل OCR المحلي.","error");}finally{btn.disabled=false;}
 });
 document.getElementById("pdf-review-vision")?.addEventListener("click",async ev=>{
@@ -727,6 +728,15 @@ document.getElementById("pdf-review-reset-decision")?.addEventListener("click",a
     ev.currentTarget.disabled=true;
     try{await savePdfPageDecision(page,"pending","");delete pdfReviewState.decisions[page];renderPdfReviewCandidates();pdfReviewText.value="";document.getElementById("pdf-review-confirm-native").disabled=true;pdfReviewMessage(`أُعيدت الصفحة ${page} إلى قائمة المراجعة؛ يلزم قرار جديد قبل الفحص.` ,"warning");}
     catch(error){pdfReviewMessage(error.message||"تعذر إعادة الصفحة للمراجعة.","error");ev.currentTarget.disabled=false;}
+});
+document.getElementById("pdf-review-dismiss-marks")?.addEventListener("click",async ev=>{
+    const page=pdfPageNumber(),text=pdfReviewText.value.trim();if(!pdfReviewState||!page)return;
+    const marks=(text.match(/؟/g)||[]).length;
+    if(!marks){alert("لا توجد خانات معلّمة في نص هذه الصفحة.");return;}
+    if(!confirm(`الصفحة ${page} فيها ${marks} خانة معلّمة بعلامة «؟»: رقم لم يتأكد القارئ منه. هل قابلت كل خانة بالصورة وترتضي بقاءها كما هي؟ سيُحفظ تجاوزك لهذه الصفحة وحدها.`))return;
+    ev.currentTarget.disabled=true;
+    try{await savePdfPageDecision(page,"marks_dismissed",text);pdfReviewState.decisions[page]={decision:"marks_dismissed",text};renderPdfReviewCandidates();document.getElementById("pdf-review-reset-decision").disabled=false;pdfReviewMessage(`تجاوزتَ علامات الصفحة ${page} بعد المراجعة: ${marks} خانة. النص يُستخدم كما هو، والتجاوز محفوظ لهذه الصفحة فلا يُسأل عنه مرة أخرى.`,"warning");}
+    catch(error){pdfReviewMessage(error.message||"تعذر حفظ تجاوز العلامات.","error");ev.currentTarget.disabled=false;}
 });
 document.getElementById("pdf-review-skip")?.addEventListener("click",async ev=>{
     if(!pdfReviewState)return;let pages=[...pdfReviewState.selectedPages];
@@ -1162,6 +1172,7 @@ document.getElementById("pdf-review-approve-green")?.addEventListener("click",as
         if(!res.ok)throw new Error(data.detail||"تعذر الاعتماد التلقائي.");
         for(const page of data.approved||[]){const text=pdfReviewState.ocrResults?.[page]?.text||"";pdfReviewState.decisions[page]={decision:"approved",text};}
         renderPdfReviewCandidates();updateApproveGreenButton();
+        if(data.kept_for_review?.length){pdfReviewMessage(`بقيت الصفحات ${data.kept_for_review.join("، ")} للمراجعة: فيها خانات معلّمة بعلامة «؟» لا يعتمدها الاعتماد الجماعي، افتح كل صفحة وصحّح خاناتها أو تجاوزها بعد المراجعة.`,"warning");return;}
         pdfReviewMessage(data.count?`اعتُمدت ${data.count} صفحة خضراء تلقائيًا (قراءة واثقة بلا جداول وبلا أرقام مختلفة). الصفحات الصفراء والحمراء باقية لمراجعة يدوية.`:"لا توجد صفحات خضراء جاهزة حاليًا.",data.count?"success":"warning");
     }catch(err){pdfReviewMessage(err.message||"تعذر الاعتماد التلقائي.","error");}
 });
@@ -1176,6 +1187,7 @@ document.getElementById("pdf-review-approve-yellow")?.addEventListener("click",a
         if(!res.ok)throw new Error(data.detail||"تعذر الاعتماد الجماعي.");
         for(const page of data.approved||[]){const text=pdfReviewState.ocrResults?.[page]?.text||"";pdfReviewState.decisions[page]={decision:"approved",text};}
         renderPdfReviewCandidates();updateApproveGreenButton();
+        if(data.kept_for_review?.length){pdfReviewMessage(`بقيت الصفحات ${data.kept_for_review.join("، ")} للمراجعة: فيها خانات معلّمة بعلامة «؟» لا يعتمدها الاعتماد الجماعي، افتح كل صفحة وصحّح خاناتها أو تجاوزها بعد المراجعة.`,"warning");return;}
         pdfReviewMessage(data.count?`اعتُمدت ${data.count} صفحة صفراء بمراجعتك ونقرتك. الصفحات الحمراء باقية للمراجعة اليدوية.`:"لا توجد صفحات صفراء بلا قرار.",data.count?"success":"warning");
     }catch(err){pdfReviewMessage(err.message||"تعذر الاعتماد الجماعي.","error");}
 });

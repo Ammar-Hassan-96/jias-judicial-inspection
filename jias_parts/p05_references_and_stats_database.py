@@ -465,10 +465,8 @@ async def analyze_inspection_case(
                         numeric_state["items"] = pdf_quality.get("numeric_items", [])
                         numeric_state["sha256"] = hashlib.sha256(data).hexdigest()
                         if scan["candidates"]:
-                            # A scanned page is no longer stopped just for being a scan: if OCR read it
-                            # with good confidence (or it is truly blank) it passes automatically and
-                            # is labelled as machine-read. Only pages OCR could not read reliably wait
-                            # for the human review panel.
+                            # A scanned page is not stopped for being a scan: good-confidence OCR (or a
+                            # truly blank page) passes automatically; only unreliable pages wait for review.
                             auto_ok = set(pdf_quality.get("ocr_pages", [])) | set(pdf_quality.get("blank_pages", []))
                             remaining = [row["page"] for row in scan["candidates"] if row["page"] not in auto_ok]
                             if remaining:
@@ -488,12 +486,14 @@ async def analyze_inspection_case(
                         approved_pages = {p for p, row in review["decisions"].items() if row["decision"] == "approved"}
                         ignored_pages = {p for p, row in review["decisions"].items() if row["decision"] == "ignored"}
                         extracted = _apply_pdf_review_decisions(extracted, review["decisions"])
+                        _raise_if_marked_pages(extracted, review["decisions"])
                         unresolved = (set(pdf_quality.get("unreadable_pages", [])) |
+                                      set(pdf_quality.get("marked_cells") or {}) |
                                       (set(pdf_quality.get("ocr_pages_without_arabic", []))
                                        if inspection_type.strip() == casecore.COMPLETED_CASE_TYPE else set())) - approved_pages - ignored_pages
                         pdf_incomplete_pages = sorted(ignored_pages)
                         if unresolved:
-                            raise HTTPException(status_code=422, detail="تحتاج الصفحات التالية نصًا مصححًا أو اختيار تخطي صريح: " + ", ".join(map(str, sorted(unresolved))))
+                            raise HTTPException(422, _pages_need_review_message(unresolved, pdf_quality))
                         pdf_review_summary = {"source": review["filename"], "sha256": review["sha256"],
                             "approved_pages": sorted(approved_pages), "dismissed_candidates": sorted(ignored_pages),
                             "incomplete_pages": pdf_incomplete_pages,

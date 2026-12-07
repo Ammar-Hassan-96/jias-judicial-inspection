@@ -307,6 +307,19 @@ def read_cell(gray, box, expected_count=None):
     return {"numbers": tp_nums or t_nums, "confident": False, "source": "unsure", "percent": pct, "formula": False}
 
 
+def count_marks(text):
+    """عدد الخانات المعلَّمة بعلامة «؟» في نص صفحة، داخل صفوف الجداول وحدها.
+
+    علامة الاستفهام في جملة عربية عادية ليست فشل قراءة، ولا يجوز أن تُحاكم الصفحة
+    عليها؛ تُحسب العلامة فقط في سطر جدول (سطر فيه |) خرج من قارئ الأرقام.
+    """
+    n = 0
+    for line in (text or "").splitlines():
+        if "|" in line:
+            n += line.count(MARK)
+    return n
+
+
 def _looks_numeric(gray, box, max_distance=0.18, min_px=12):
     """هل شكل الحبر في الخلية شكل رقم؟ يُسأل القارئ الشكلي وحده، بلا قراءة.
 

@@ -127,6 +127,14 @@ class RefineTableTest(unittest.TestCase):
         comp = [0, 0, 10, 35, 300]      # h=35 من أقصى ارتفاع 52
         self.assertFalse(td._is_mark(comp, 52, 0.30))
 
+    def test_marks_are_counted_only_inside_table_rows(self):
+        """علامة «؟» في جملة عربية عادية ليست فشل قراءة؛ تُحسب داخل صفوف الجداول فقط."""
+        text = "| الدائرة الأولى | 45 | 39 | 86 ؟ |\n| الثانية | 52 | 40 | 76٪ |\nهل انتهى؟"
+        self.assertEqual(td.count_marks(text), 1)
+        self.assertEqual(td.count_marks("سؤال في نص عادي؟"), 0)
+        self.assertEqual(td.count_marks("| أ | ب ؟ | ج ؟ |"), 2)
+        self.assertEqual(td.count_marks(""), 0)
+
 
 class TemplateFileTest(unittest.TestCase):
     def test_templates_load_for_both_scripts(self):
