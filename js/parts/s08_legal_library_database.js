@@ -116,7 +116,7 @@ function legalClearFailMessage(err) {
         : (err.name === "TypeError" ? "مفيش اتصال بالبرنامج"
         : (err.message || "لا رد من البرنامج"));
     if (counts) counts.textContent = "تعذّر حساب الأرقام الآن (" + why + ").";
-    if (keeps) keeps.textContent = "تقدر تكمّل برضه: الحذف بياخد نسخة احتياطية مشفرة الأول، ولو النسخة فشلت مش بيتحذف أي حاجة. أو دوس «إعادة حساب الأرقام».";
+    if (keeps) keeps.textContent = "تقدر تكمّل برضه: الحذف بيتم فورًا بعد كتابة العبارة. أو دوس «إعادة حساب الأرقام» لو حبيت تشوف الأرقام.";
 }
 
 async function loadLegalClearPreview() {
@@ -141,6 +141,11 @@ async function loadLegalClearPreview() {
         }
         const data = await res.json();
         legalClearPhrase = String(data.phrase || CLEAR_PHRASE_FALLBACK);
+        if (label) label.textContent = legalClearPhrase;
+        if (data.ok === false) {
+            legalClearFailMessage(new Error("الخادم: " + (data.note || "سبب غير معروف")));
+            return;
+        }
         legalClearCountsOk = true;
         if (counts) {
             counts.innerHTML = data.references

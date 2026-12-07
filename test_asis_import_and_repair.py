@@ -107,7 +107,7 @@ class AsIsImport(unittest.TestCase):
         r = self.client.post("/api/legal/clear-library", headers=self.h, data={"confirm_text": "نعم"})
         self.assertEqual(r.status_code, 400)
 
-    def test_clear_library_removes_only_the_library_and_backs_up_first(self):
+    def test_clear_library_removes_only_the_library_with_no_backup(self):
         conn = sqlite3.connect(self.main.DB_NAME)
         conn.execute("INSERT INTO reference_docs (doc_type, sub_category, title, content) "
                      "VALUES ('مرجع قانوني مودع للمراجعة','','كتاب','')")
@@ -121,6 +121,7 @@ class AsIsImport(unittest.TestCase):
         conn.close()
 
         preview = self.client.get("/api/legal/clear-preview", headers=self.h).json()
+        self.assertTrue(preview.get("ok", True))
         self.assertEqual(preview["references"], 1)
         self.assertEqual(preview["files"], 1)
         self.assertEqual(preview["templates"], 1)
@@ -131,8 +132,7 @@ class AsIsImport(unittest.TestCase):
         body = r.json()
         self.assertEqual(body["deleted_references"], 1)
         self.assertEqual(body["deleted_files"], 1)
-        self.assertTrue(os.path.isfile(body["backup"]), "نسخة احتياطية قبل الحذف")
-        self.assertGreater(os.path.getsize(body["backup"]), 0)
+        self.assertNotIn("backup", body, "الحذف بلا نسخة احتياطية بناءً على طلب العميل")
 
         conn = sqlite3.connect(self.main.DB_NAME)
         library = conn.execute("SELECT COUNT(*) FROM reference_docs WHERE doc_type = 'مرجع قانوني مودع للمراجعة'").fetchone()[0]

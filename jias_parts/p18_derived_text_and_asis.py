@@ -305,20 +305,31 @@ def _library_counts(conn, include_templates: bool = False) -> dict:
     return {"references": int(references), "files": int(files), "templates": int(templates)}
 
 
+def _open_library_conn():
+    """اتصال قاعدة بيانات ينتظر قفلًا قصيرًا بدل ما يرمي استثناء فورًا."""
+    conn = sqlite3.connect(DB_NAME, timeout=8)
+    try:
+        conn.execute("PRAGMA busy_timeout = 8000")
+    except Exception:
+        pass
+    return conn
+
+
 @app.get("/api/legal/clear-preview")
 def clear_library_preview():
-    """ما سيُحذف بالضبط قبل أي حذف، وما لن يُمس."""
-    conn = sqlite3.connect(DB_NAME)
+    """ما سيُحذف بالضبط قبل أي حذف، وما لن يُمس. لا يفشل: يرجّع الحالة والسبب."""
+    counts = {"references": 0, "files": 0, "templates": 0}
+    ok = True
+    note = ""
     try:
-        counts = _library_counts(conn)
-        ok = True
-        note = ""
+        conn = _open_library_conn()
+        try:
+            counts = _library_counts(conn)
+        finally:
+            conn.close()
     except Exception as exc:
-        counts = {"references": 0, "files": 0, "templates": 0}
         ok = False
-        note = f"{type(exc).__name__}: {exc}"[:200]
-    finally:
-        conn.close()
+        note = f"{type(exc).__name__}: {exc}"[:300]
     return {**counts, "ok": ok, "note": note,
             "phrase": CLEAR_LIBRARY_PHRASE,
             "keeps": ["المرجع المبني داخل البرنامج (التعليمات القضائية)", "النماذج الاسترشادية",
@@ -328,29 +339,23 @@ def clear_library_preview():
 
 @app.post("/api/legal/clear-library")
 def clear_library(confirm_text: str = Form("")):
-    """يحذف سجلات المكتبة وملفاتها المحفوظة فقط، بعد نسخة احتياطية مشفرة يتم التحقق منها.
+    """يحذف سجلات المكتبة وملفاتها المحفوظة فورًا، بلا نسخة احتياطية (طلب العميل الصريح).
 
     لا يعمل إلا بعبارة التأكيد الحرفية، ولا يمس أي جدول خارج المكتبة.
     لا خيار هنا للنماذج أو غيرها: ما خارج المكتبة لا يُحذف بأي حال.
     """
     if (confirm_text or "").strip() != CLEAR_LIBRARY_PHRASE:
         raise HTTPException(status_code=400, detail=f'اكتب عبارة التأكيد بالحرف: «{CLEAR_LIBRARY_PHRASE}».')
-    conn = sqlite3.connect(DB_NAME)
+    conn = _open_library_conn()
     try:
-        counts = _library_counts(conn)
-        if not counts["references"]:
+        ids = [row[0] for row in conn.execute(
+            f"SELECT id FROM reference_docs WHERE {_LIBRARY_SCOPE}").fetchall()]
+        if not ids:
             return {"status": "success", "deleted_references": 0, "deleted_files": 0,
-                    "backup": "", "message": "المكتبة فارغة أصلًا؛ لم يُحذف شيء."}
-        import secure_database
-        backup_dir = os.path.join(DATA_DIR, "backups")
-        os.makedirs(backup_dir, exist_ok=True)
-        backup_path = os.path.join(
-            backup_dir, f"JIAS_before_library_clear_{datetime.now():%Y%m%d_%H%M%S}.zip")
-        secure_database.create_encrypted_backup(DB_NAME, backup_path)
-        if not os.path.isfile(backup_path) or os.path.getsize(backup_path) < 1024:
-            raise HTTPException(status_code=500,
-                                detail="لم تكتمل النسخة الاحتياطية، فلم يُحذف شيء. أعد المحاولة.")
-        ids = [row[0] for row in conn.execute(f"SELECT id FROM reference_docs WHERE {_LIBRARY_SCOPE}").fetchall()]
+                    "message": "المكتبة فارغة أصلًا؛ لم يُحذف شيء."}
+        files = conn.execute(
+            "SELECT COUNT(*) FROM reference_sources WHERE reference_id IN "
+            f"(SELECT id FROM reference_docs WHERE {_LIBRARY_SCOPE})").fetchone()[0]
         for ref_id in ids:
             conn.execute("DELETE FROM reference_sources WHERE reference_id = ?", (ref_id,))
             for table in ("reference_units", "reference_derived_text"):
@@ -367,8 +372,6 @@ def clear_library(confirm_text: str = Form("")):
         conn.close()
     return {"status": "success",
             "deleted_references": len(ids),
-            "deleted_files": counts["files"],
-            "backup": backup_path,
-            "message": (f"حُذف {len(ids)} سجلًا و{counts['files']} ملفًا محفوظًا من المكتبة فقط. "
-                        f"النسخة الاحتياطية قبل الحذف: {os.path.basename(backup_path)}. "
-                        "بقيت القضايا والفحوص والمذكرات والمراسلات والإحصاءات كما هي.")}
+            "deleted_files": int(files or 0),
+            "message": (f"حُذف {len(ids)} سجلًا و{int(files or 0)} ملفًا محفوظًا من المكتبة فقط. "
+                        "بقيت القضايا والفحوص والمذكرات والمراسلات والإحصاءات والنماذج كما هي.")}
