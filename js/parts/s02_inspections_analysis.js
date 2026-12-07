@@ -729,13 +729,29 @@ document.getElementById("pdf-review-reset-decision")?.addEventListener("click",a
     try{await savePdfPageDecision(page,"pending","");delete pdfReviewState.decisions[page];renderPdfReviewCandidates();pdfReviewText.value="";document.getElementById("pdf-review-confirm-native").disabled=true;pdfReviewMessage(`أُعيدت الصفحة ${page} إلى قائمة المراجعة؛ يلزم قرار جديد قبل الفحص.` ,"warning");}
     catch(error){pdfReviewMessage(error.message||"تعذر إعادة الصفحة للمراجعة.","error");ev.currentTarget.disabled=false;}
 });
+// التجاوز نقرة واحدة، والتراجع بجانبها ثوانٍ: نافذة تأكيد منبثقة يُقرأ سطرها الأول
+// ويُضغط «موافق» بلا قراءة، ثم لا يبقى للمستخدم طريق رجوع.
+function showMarkUndo(page){
+    const box=document.getElementById("pdf-review-status");if(!box)return;
+    const undo=document.createElement("button");undo.type="button";undo.textContent="تراجع";
+    undo.style.cssText="margin-inline-start:8px;background:#e7eff1;color:#16323c;border:1px solid #cbd5d8;padding:3px 10px;border-radius:6px;cursor:pointer;font-size:.9em";
+    const clear=()=>{undo.remove();};
+    undo.addEventListener("click",async()=>{
+        undo.disabled=true;
+        try{await savePdfPageDecision(page,"pending","");delete pdfReviewState.decisions[page];renderPdfReviewCandidates();
+            document.getElementById("pdf-review-reset-decision").disabled=true;
+            pdfReviewMessage(`أُعيدت الصفحة ${page} إلى المراجعة، وتجاوز العلامات لم يُحفظ.`,"warning");}
+        catch(error){pdfReviewMessage(error.message||"تعذر التراجع عن تجاوز العلامات.","error");undo.disabled=false;}
+    });
+    box.appendChild(undo);
+    setTimeout(clear,12000);
+}
 document.getElementById("pdf-review-dismiss-marks")?.addEventListener("click",async ev=>{
     const page=pdfPageNumber(),text=pdfReviewText.value.trim();if(!pdfReviewState||!page)return;
     const marks=(text.match(/؟/g)||[]).length;
-    if(!marks){alert("لا توجد خانات معلّمة في نص هذه الصفحة.");return;}
-    if(!confirm(`الصفحة ${page} فيها ${marks} خانة معلّمة بعلامة «؟»: رقم لم يتأكد القارئ منه. هل قابلت كل خانة بالصورة وترتضي بقاءها كما هي؟ سيُحفظ تجاوزك لهذه الصفحة وحدها.`))return;
+    if(!marks){pdfReviewMessage("لا توجد خانات معلّمة في نص هذه الصفحة؛ لا شيء يُتجاوَز.","warning");return;}
     ev.currentTarget.disabled=true;
-    try{await savePdfPageDecision(page,"marks_dismissed",text);pdfReviewState.decisions[page]={decision:"marks_dismissed",text};renderPdfReviewCandidates();document.getElementById("pdf-review-reset-decision").disabled=false;pdfReviewMessage(`تجاوزتَ علامات الصفحة ${page} بعد المراجعة: ${marks} خانة. النص يُستخدم كما هو، والتجاوز محفوظ لهذه الصفحة فلا يُسأل عنه مرة أخرى.`,"warning");}
+    try{await savePdfPageDecision(page,"marks_dismissed",text);pdfReviewState.decisions[page]={decision:"marks_dismissed",text};renderPdfReviewCandidates();document.getElementById("pdf-review-reset-decision").disabled=false;pdfReviewMessage(`تجاوزتَ علامات الصفحة ${page} بعد المراجعة: ${marks} خانة. النص يُستخدم كما هو، والتجاوز محفوظ لهذه الصفحة فلا يُسأل عنه مرة أخرى.`,"warning");showMarkUndo(page);}
     catch(error){pdfReviewMessage(error.message||"تعذر حفظ تجاوز العلامات.","error");ev.currentTarget.disabled=false;}
 });
 document.getElementById("pdf-review-skip")?.addEventListener("click",async ev=>{

@@ -131,7 +131,7 @@ async def create_pdf_review_session(file: UploadFile = File(...), request: Reque
             "notice": "الصفحات المعروضة مرشحة آليًا للمراجعة؛ التصنيف اقتراح ولا يحكم وحده على جودة الصفحة."}
 
 @app.get("/api/pdf-review/sessions/{session_id}/pages/{page_number}/image")
-async def get_pdf_review_page_image(session_id: str, page_number: int, dpi: int = 180,
+async def get_pdf_review_page_image(session_id: str, page_number: int, dpi: int = 300,
                                     request: Request = None):
     owner = request.headers.get("X-Vault-Token", "") if request else ""
     session = _get_pdf_review_session(session_id, owner)
@@ -153,7 +153,7 @@ async def get_pdf_review_page_text(session_id: str, page_number: int, request: R
 
 @app.post("/api/pdf-review/sessions/{session_id}/pages/{page_number}/ocr")
 async def pdf_review_ocr(session_id: str, page_number: int, image: UploadFile = File(...),
-                         dpi: int = Form(180), request: Request = None):
+                         dpi: int = Form(300), request: Request = None):
     owner = request.headers.get("X-Vault-Token", "") if request else ""
     session = _get_pdf_review_session(session_id, owner)
     if page_number < 1 or page_number > session["scan"]["total_pages"]:
