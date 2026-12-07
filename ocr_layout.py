@@ -381,11 +381,18 @@ def table_nogrid(boxes, page_w):
     return rows
 
 
-def build_blocks(gray, boxes):
+def build_blocks(gray, boxes, refine=None):
+    """Blocks of a page. refine(gray, rows, xs, ys) is an optional second reading of the
+    table's numeric cells; the table is still built when it fails or returns nothing."""
     xs, ys = table_grid(gray)
     blocks = []
     if xs:
         rows = table_from_boxes(boxes, xs, ys)
+        if rows and refine is not None:
+            try:
+                rows = refine(gray, rows, xs, ys) or rows
+            except Exception:
+                pass
         if rows:
             blocks.append({"type": "table", "rows": rows})
             return blocks
