@@ -10,6 +10,8 @@
 import threading
 
 DERIVED_OCR_ENABLED = os.environ.get("JIAS_DERIVED_OCR", "1").strip().lower() not in ("0", "false", "no", "off", "")
+OCR_UNAVAILABLE_NOTE = "يحتاج قارئ OCR عربي غير متسطب على هذا الجهاز"
+_OCR_ONLY_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"}
 DERIVED_OCR_IDLE_SECONDS = max(5, int(os.environ.get("JIAS_DERIVED_OCR_IDLE_SECONDS", "20")))
 DERIVED_OCR_PAUSE_SECONDS = max(60, int(os.environ.get("JIAS_DERIVED_OCR_PAUSE_SECONDS", "600")))
 _DERIVED_OCR_LOCK = threading.Lock()
@@ -307,11 +309,18 @@ def _derived_ocr_once(limit: int = 1) -> int:
     if not rows:
         return 0
     handled = 0
+    ocr_skipped = 0
+    ocr_down = False
     for row_id, reference_id, filename, payload in rows:
         handled += 1
         ext = os.path.splitext(str(filename or ""))[1].lower()
         if not payload:
             _derived_mark(row_id, "no_file", "الملف الأصلي غير موجود في المخزن")
+            continue
+        if ocr_down and ext in _OCR_ONLY_EXTS:
+            # صور فقط: لا فائدة من إعادة المحاولة في هذه الجولة، والباقي يكمل
+            _derived_mark(row_id, "retry", OCR_UNAVAILABLE_NOTE)
+            ocr_skipped += 1
             continue
         if ext not in DEPOSIT_ALLOWED_EXTS:
             _derived_mark(row_id, "unsupported", f"لا يمكن استخراج نص من صيغة {ext or 'بلا امتداد'}")
@@ -320,10 +329,12 @@ def _derived_ocr_once(limit: int = 1) -> int:
             text, _diagnostics = extract_document_for_deposit(bytes(payload), filename)
         except HTTPException as exc:
             if exc.status_code == 503:
-                # Tesseract أو حزمة العربية غير متاحة: أوقف الطابور بدل تكرار الفشل على كل ملف
-                _derived_mark(row_id, "retry", str(exc.detail))
-                _DERIVED_OCR_PAUSE_UNTIL[0] = time.time() + DERIVED_OCR_PAUSE_SECONDS
-                break
+                # قارئ OCR غير متاح: نتخطى هذا الملف ونكمل الباقي. التوقف عند أول ملف
+                # كان يحجب نص كل الملفات النصية التي بعده في الطابور.
+                _derived_mark(row_id, "retry", OCR_UNAVAILABLE_NOTE)
+                ocr_skipped += 1
+                ocr_down = True
+                continue
             _derived_mark(row_id, "failed", str(exc.detail))
             continue
         except Exception as exc:
@@ -333,13 +344,17 @@ def _derived_ocr_once(limit: int = 1) -> int:
             _derived_mark(row_id, "no_text", "لم ينتج استخراج آلي نصًا")
             continue
         _derived_mark(row_id, "ready", "", text)
+    if ocr_skipped and ocr_skipped == handled:
+        # لا شيء غير الصور في هذه الجولة: نمنح الطابور راحة بدل الدوران بلا نهاية
+        _DERIVED_OCR_PAUSE_UNTIL[0] = time.time() + DERIVED_OCR_PAUSE_SECONDS
     return handled
 
 
 def _derived_ocr_loop() -> None:
     while True:
         try:
-            if _derived_ocr_once() == 0:
+            # دفعة لا ملف واحد: ملف ممسوح في أول الطابور كان يحجب كل ما بعده
+            if _derived_ocr_once(limit=25) == 0:
                 time.sleep(DERIVED_OCR_IDLE_SECONDS)
         except Exception:
             time.sleep(DERIVED_OCR_IDLE_SECONDS)

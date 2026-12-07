@@ -293,9 +293,16 @@ def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
                 "WHERE status IN ('pending','retry')").fetchall()}
         except Exception:
             pending_ids = set()
+        try:
+            # ملفات محتاجة قارئ OCR غير متسطب: تُقال بالكلام بدل صفر صامت في الخريطة
+            ocr_missing_ids = {int(d[0]) for d in conn.execute(
+                "SELECT DISTINCT reference_id FROM reference_derived_text "
+                "WHERE status='retry' AND COALESCE(note,'') LIKE '%OCR%'").fetchall()}
+        except Exception:
+            ocr_missing_ids = set()
     finally:
         conn.close()
-    docs, total_units, unmapped, no_map, pending = [], 0, 0, 0, 0
+    docs, total_units, unmapped, no_map, pending, ocr_missing = [], 0, 0, 0, 0, 0
     for row in rows:
         if "نموذج استرشادي" in (row[4] or ""):
             continue
@@ -307,6 +314,8 @@ def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
         # كان يظهر «0 حرف» و«بلا خريطة» ويُطلب إعادة إيداعه، وهي نصيحة لا تُغيّر شيئًا.
         chars = stored_chars or derived_chars
         text_source = "stored" if stored_chars else ("derived" if derived_chars else "none")
+        if chars == 0 and int(row[0]) in ocr_missing_ids:
+            ocr_missing += 1
         if chars == 0 and int(row[0]) in pending_ids:
             pending += 1
         elif chars == 0:
@@ -324,6 +333,7 @@ def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
                      "mapped": units > 0})
     return {"document_count": len(docs), "unit_count": total_units,
             "unmapped_count": unmapped, "no_map_count": no_map, "reading_pending_count": pending,
+            "ocr_missing_count": ocr_missing,
             "documents": docs[:max(1, min(limit, 500))]}
 
 

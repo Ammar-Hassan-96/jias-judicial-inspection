@@ -715,7 +715,9 @@ async function openLibraryMap() {
         if (!res.ok) throw new Error(apiError(data) || "تعذر بناء خريطة المواد.");
         const summary = document.getElementById("legal-map-summary");
         if (summary) {
-            summary.textContent = `${data.document_count} مرجع في المكتبة؛ ${data.unit_count} وحدة مفهرسة آليًا؛ ${data.unmapped_count} مرجع بلا خريطة.`;
+            const ocrMissing = Number(data.ocr_missing_count || 0);
+            summary.textContent = `${data.document_count} مرجع في المكتبة؛ ${data.unit_count} وحدة مفهرسة آليًا؛ ${data.unmapped_count} مرجع بلا خريطة.`
+                + (ocrMissing ? ` ${ocrMissing} ملفات محتاجة قارئ OCR عربي غير متسطب على هذا الجهاز، فتُقرأ بعد تثبيته.` : "");
         }
         if (list) {
             list.innerHTML = (data.documents || []).map(doc => `
