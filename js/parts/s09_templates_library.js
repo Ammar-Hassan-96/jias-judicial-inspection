@@ -42,7 +42,7 @@ if (btnSubmitTmplUpload) {
         const wordReviewConfirmed=Boolean(document.getElementById("tmpl-word-review-confirm")?.checked&&document.getElementById("tmpl-word-review-text")?.value.trim());
 
         btnSubmitTmplUpload.disabled = true;
-        btnSubmitTmplUpload.textContent = "⏳ جاري فرز وتنقية النموذج...";
+        btnSubmitTmplUpload.textContent = "⏳ جاري إيداع النموذج كما هو...";
 
         const fd = new FormData();
         fd.append("category", cat);
@@ -86,7 +86,7 @@ if (btnSubmitTmplUpload) {
             }
         } finally {
             btnSubmitTmplUpload.disabled = false;
-            btnSubmitTmplUpload.textContent = "⚙️ فحص محتويات الملف، فرز الهيكل، وتطبيق التنقية الآمنة";
+            btnSubmitTmplUpload.textContent = "📥 إيداع النموذج كما هو (بلا تنقية ولا تعديل)";
         }
     });
 }
@@ -121,20 +121,45 @@ function renderTemplatesLists() {
         return;
     }
 
-    const card = (t, withDelete) => `
+    const card = (t, withDelete) => {
+        const id = Number(t.id);
+        const chars = Number(t.content_length || String(t.snippet || "").length);
+        return `
         <div style="border:1px solid #cbd5d8; border-right:5px solid #c59b27; border-radius:10px; padding:14px 18px; margin-bottom:10px; background:#f9fbfb;">
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                 <span style="background:#16323c; color:#c59b27; padding:2px 9px; border-radius:6px; font-size:12px; font-weight:bold;">${escapeHtml(t.category)}</span>
+                ${t.folder_path ? `<span style="background:#eef3f4; color:#16323c; padding:2px 9px; border-radius:6px; font-size:12px; font-weight:bold;">📁 ${escapeHtml(t.folder_path)}</span>` : ''}
                 ${t.target_doc_type ? `<span style="background:#e2ecef; color:#16323c; padding:2px 9px; border-radius:6px; font-size:12px; font-weight:bold;">المحرر: ${escapeHtml(t.target_doc_type)}</span>` : ''}
                 ${referenceReviewButton(t)}
-                ${withDelete ? `<button type="button" class="btn-clear-action" style="background:#d9534f; margin-right:auto;" onclick="deleteReferenceAndRefresh(${Number(t.id)})">حذف النموذج</button>` : ''}
+                ${withDelete ? `<button type="button" class="btn-clear-action" style="background:#d9534f; margin-right:auto;" onclick="deleteReferenceAndRefresh(${id})">حذف النموذج</button>` : ''}
             </div>
             <h4 style="color:#16323c; margin:6px 0 4px 0;">${escapeHtml(t.title)}</h4>
             <p style="font-size:13px; color:#556368; line-height:1.5;">${escapeHtml(t.snippet)}...</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+                <button type="button" class="legal-ref-open-doc" onclick="openReferenceDocument(${id}, ${JSON.stringify(String(t.title || "")).replace(/"/g, "&quot;")})">📄 فتح المستند</button>
+                <button type="button" class="legal-ref-expand" data-expand-target="${id}" onclick="toggleReferenceText(${id})">📖 عرض النص كاملاً (${chars} حرف)</button>
+            </div>
+            <pre class="legal-ref-fulltext" id="legal-ref-full-${id}" hidden dir="auto"></pre>
         </div>`;
+    };
 
-    if (container) container.innerHTML = list.map(t => card(t, false)).join("");
-    if (manageContainer) manageContainer.innerHTML = list.map(t => card(t, true)).join("");
+    // نفس ترتيب الأرشيف: مجلدات بترتيب ورودها، وتحت كل مجلد ملفاته
+    const renderGrouped = (items, withDelete) => {
+        const groups = new Map();
+        items.forEach(item => {
+            const folder = String(item.folder_path || "").trim();
+            if (!groups.has(folder)) groups.set(folder, []);
+            groups.get(folder).push(item);
+        });
+        return Array.from(groups.entries()).map(([folder, groupItems]) => `
+            <div class="tmpl-folder-group" style="margin-bottom:14px;">
+                <div style="font-weight:bold; color:#16323c; margin:0 0 6px; font-size:14px;">📁 ${escapeHtml(folder || "بدون فولدر")} <span style="color:#556368; font-weight:400;">(${groupItems.length})</span></div>
+                ${groupItems.map(item => card(item, withDelete)).join("")}
+            </div>`).join("");
+    };
+
+    if (container) container.innerHTML = renderGrouped(list, false);
+    if (manageContainer) manageContainer.innerHTML = renderGrouped(list, true);
 }
 
 async function loadTemplatesList() {

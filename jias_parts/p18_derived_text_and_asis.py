@@ -147,10 +147,11 @@ def _asis_insert_document(conn, *, folder: str, filename: str, payload: bytes,
     extra = dict(extra or {})
     extra.setdefault("import_mode", "as-is")
     # ملفه هو المرجع وعلى مسؤوليته: يدخل معتمدًا من لحظة الرفع، بلا زر اعتماد.
-    # النماذج الاسترشادية ليست نصًا قانونيًا ولا تُعتمد ولا تُستشهد بها.
+    # النماذج الاسترشادية: الاعتماد التلقائي لها قرار مفتوح عند العميل (قاعدة قديمة: لا تُعتمد ولا تُستشهد بها)،
+    # فهي تدخل كما هي وتُستخرج نصوصها، وتظل غير معتمدة حتى يُحسم القرار.
     if "نموذج استرشادي" not in str(doc_type or ""):
         extra.setdefault("is_approved", 1)
-        extra.setdefault("is_active", 1)
+    extra.setdefault("is_active", 1)
     columns = ["doc_type", "sub_category", "title", "content", "folder_path", "doc_code", "search_blob"]
     values = [doc_type, sub_category or "", title, str(content or ""), folder, str(doc_code or ""),
               _norm_search_text(" ".join([str(doc_code or ""), title, folder]))]

@@ -2,15 +2,31 @@
 async def list_guideline_templates():
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    cursor.execute("SELECT id, sub_category, title, content, target_doc_type, topic_tags, is_active, is_approved FROM reference_docs WHERE doc_type LIKE '%نموذج استرشادي%' ORDER BY id DESC")
+    cursor.execute(
+        "SELECT id, sub_category, title, content, target_doc_type, topic_tags, is_active, is_approved, "
+        "COALESCE(folder_path,''), COALESCE(import_mode,'') "
+        "FROM reference_docs WHERE doc_type LIKE '%نموذج استرشادي%' ORDER BY id ASC")
     rows = cursor.fetchall()
+    try:
+        derived = {int(d[0]): str(d[1] or "") for d in cursor.execute(
+            "SELECT reference_id, text FROM reference_derived_text WHERE status='ready' "
+            "AND COALESCE(text,'') <> ''").fetchall()}
+        derived_status = {int(d[0]): str(d[1] or "") for d in cursor.execute(
+            "SELECT reference_id, status FROM reference_derived_text ORDER BY id").fetchall()}
+    except Exception:
+        derived = {}
+        derived_status = {}
     conn.close()
-    
+
     templates = [{
         "id": r[0],
         "category": r[1],
         "title": r[2],
-        "snippet": r[3][:180],
+        "snippet": (r[3] or derived.get(int(r[0]), ""))[:180],
+        "content_length": (len(r[3] or "") or len(derived.get(int(r[0]), ""))),
+        "derived_status": derived_status.get(int(r[0]), ""),
+        "folder_path": r[8] or "",
+        "import_mode": r[9] or "",
         "target_doc_type": r[4] or r[1],
         "topic_tags": r[5] or "",
         "is_active": bool(r[6]),

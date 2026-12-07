@@ -57,18 +57,39 @@ async def upload_guideline_template(
     entries = []      # (اسم الملف، مسار الفولدر، البايتات)
     failures = []
     if file and file.filename:
-        file_bytes = await read_upload(file)
         filename = os.path.basename(str(file.filename or "").replace("\\", "/"))
         if os.path.splitext(filename)[1].lower() == ".zip":
+            # الأرشيف يُكتب على القرص ثم يُقرأ عضوًا عضوًا: لا يُحمّل كله في الذاكرة.
+            stream = file.file
+            stream.seek(0, os.SEEK_END)
+            size = stream.tell()
+            stream.seek(0)
+            if size > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail=(
+                    f"الملف ({filename}) أكبر من الحد المسموح ({MAX_UPLOAD_MB} ميجابايت)."))
+            os.makedirs(ZIP_STAGE_DIR, exist_ok=True)
+            temp_path = os.path.join(ZIP_STAGE_DIR, "templates-" + secrets.token_hex(8) + ".zip")
             try:
-                with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
+                with open(temp_path, "wb") as out:
+                    while True:
+                        chunk = stream.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                with zipfile.ZipFile(temp_path) as zf:
                     names = zip_document_names(zf)     # فحوص الأمان فقط
                     for source in names:
                         entries.append((os.path.basename(source), _library_folder_of(source),
                                         safe_zip_read(zf, source)))
             except zipfile.BadZipFile as exc:
                 raise HTTPException(status_code=422, detail="ملف ZIP تالف أو غير مكتمل. أعد ضغط الملفات ثم حاول مجددًا.") from exc
+            finally:
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
         else:
+            file_bytes = await read_upload(file)
             entries.append((filename, "", file_bytes))
 
     conn = sqlite3.connect(DB_NAME)
