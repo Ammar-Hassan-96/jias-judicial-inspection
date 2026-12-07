@@ -446,8 +446,23 @@ async function renderViewerDocument() {
         body.innerHTML = `<p style="color:#556">جارٍ تجهيز عرض المستند…</p>`;
         try {
             const res = await fetch(`/api/references/${viewerState.id}/document/html`);
-            const data = await res.json();
-            if (!res.ok) throw new Error(apiError(data) || "تعذر عرض ملف Word.");
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                // سبب واضح، ولو كان للملف نص مستخرج نفتح تاب النص تلقائيًا بدل تركه يبحث عنه
+                const message = apiError(data) || "تعذر عرض ملف Word.";
+                if (data.has_text) {
+                    viewerState.tab = "text";
+                    document.getElementById("jias-doc-tab-text").style.fontWeight = "700";
+                    document.getElementById("jias-doc-tab-doc").style.fontWeight = "400";
+                    await renderViewerText();
+                    const holder = document.getElementById("jias-doc-body");
+                    holder.insertAdjacentHTML("afterbegin",
+                        `<p style="color:#a33;background:#fff3f3;padding:8px 12px;border-radius:6px">${escapeHtml(message)}</p>`);
+                } else {
+                    body.innerHTML = `<p style="color:#a33">${escapeHtml(message)}</p>`;
+                }
+                return;
+            }
             body.innerHTML = "";
             const frame = document.createElement("iframe");
             frame.style.cssText = "width:100%;height:100%;border:0;background:#fff";

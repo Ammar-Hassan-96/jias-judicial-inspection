@@ -87,7 +87,30 @@ def reference_document_file(ref_id: int):
                              media_type=mime or "application/octet-stream", headers=headers)
 
 
-def _docx_html_from_xml(payload: bytes) -> str:
+def _image_data_uri(raw: bytes, ext: str) -> str:
+    """صورة من داخل المستند كـ data URI. EMF/WMF/TIFF لا تعرضها المتصفحات، فتُحوَّل PNG."""
+    import base64
+    ext = str(ext or "").lower().lstrip(".")
+    direct = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+              "gif": "image/gif", "bmp": "image/bmp", "webp": "image/webp"}
+    if ext in direct:
+        return f"data:{direct[ext]};base64,{base64.b64encode(raw).decode()}"
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as img:
+            img.load()
+            if img.mode not in ("RGB", "RGBA", "L"):
+                img = img.convert("RGB")
+            if max(img.size) > 1600:
+                img.thumbnail((1600, 1600))
+            out = io.BytesIO()
+            img.save(out, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+    except Exception:
+        return ""
+
+
+def _docx_html_from_xml(payload: bytes, stats: dict | None = None) -> str:
     """صفحة HTML منسّقة من XML المستند نفسه: فقرات وجداول وصناديق نص وعناصر تحكم، بالترتيب.
 
     لا نعتمد على d.paragraphs لأنها تُسقط ما هو داخل صناديق النص وعناصر التحكم، فيظهر المستند فاضي.
@@ -121,11 +144,14 @@ def _docx_html_from_xml(payload: bytes) -> str:
                 continue
             media_budget[0] -= len(raw)
             ext = os.path.splitext(part)[1].lower().lstrip(".")
-            mime = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
-                    "bmp": "image/bmp", "tif": "image/tiff", "tiff": "image/tiff", "emf": "image/emf",
-                    "wmf": "image/wmf"}.get(ext, "image/png")
-            out.append(f'<img alt="صورة في المستند" src="data:{mime};base64,{base64.b64encode(raw).decode()}" '
-                       f'style="max-width:100%;height:auto">')
+            if stats is not None:
+                stats["images"] = stats.get("images", 0) + 1
+            uri = _image_data_uri(raw, ext)
+            if not uri:
+                if stats is not None:
+                    stats["unreadable"] = stats.get("unreadable", 0) + 1
+                continue
+            out.append(f'<img alt="صورة في المستند" src="{uri}" style="max-width:100%;height:auto">')
         return "".join(out)
 
     def run_html(run) -> str:
@@ -145,7 +171,11 @@ def _docx_html_from_xml(payload: bytes) -> str:
                 pieces.append(image_html(node))
         text = "".join(pieces)
         if not text.strip():
-            return text
+            for wrapper in run.iter():
+                if wrapper.tag in (ns + "drawing", ns + "pict", ns + "object"):
+                    text += image_html(wrapper)
+            if not text.strip():
+                return text
         if bold:
             text = f"<strong>{text}</strong>"
         if italic:
@@ -195,6 +225,7 @@ def _docx_html_from_xml(payload: bytes) -> str:
         return "<table>" + "".join(rows) + "</table>" if rows else ""
 
     def walk(container, out: list) -> None:
+        """كل فقرة وجدول حيث كانا، مع النزول في أي غلاف (عنصر تحكم، customXml، إدراج، AlternateContent)."""
         for child in list(container):
             if child.tag == ns + "p":
                 html = para_html(child)
@@ -204,10 +235,8 @@ def _docx_html_from_xml(payload: bytes) -> str:
                 html = table_html(child)
                 if html:
                     out.append(html)
-            elif child.tag == ns + "sdt":
-                content = child.find(ns + "sdtContent")
-                if content is not None:
-                    walk(content, out)
+            else:
+                walk(child, out)
 
     with zipfile.ZipFile(io.BytesIO(bytes(payload))) as archive:
         root = ET.fromstring(archive.read("word/document.xml"))
@@ -224,6 +253,15 @@ def _docx_html_from_xml(payload: bytes) -> str:
         blocks = []
         if body is not None:
             walk(body, blocks)
+        if not blocks:
+            for member in sorted(n for n in archive.namelist()
+                                 if re.match(r"word/(header|footer|footnotes|endnotes)\d*\.xml$", n)):
+                try:
+                    walk(ET.fromstring(archive.read(member)), blocks)
+                except Exception:
+                    continue
+                if blocks:
+                    break
     return "".join(blocks)
 
 
@@ -231,21 +269,77 @@ def _docx_plain_length(html: str) -> int:
     return len(re.sub(r"<[^>]+>", " ", str(html or "")).strip())
 
 
+def _html_escape(text: str) -> str:
+    return (str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def _text_blocks_html(text: str) -> str:
+    """النص كما هو، سطرًا سطرًا، حين يتعذر عرض التنسيق الأصلي."""
+    out = []
+    for line in str(text or "").splitlines():
+        line = line.rstrip()
+        out.append(f'<p style="text-align:right">{_html_escape(line)}</p>' if line.strip() else '<p class="sp"></p>')
+    return "".join(out)
+
+
+def _reference_has_text(ref_id: int) -> bool:
+    """هل للسجل نص مستخرج جاهز؟ حتى تفتح الواجهة تاب النص بدل رسالة خطأ فقط."""
+    try:
+        with closing(sqlite3.connect(DB_NAME)) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM reference_derived_text WHERE reference_id=? AND status='ready' "
+                "AND COALESCE(text,'') <> '' LIMIT 1", (ref_id,)).fetchone()
+        return bool(row)
+    except Exception:
+        return False
+
+
+def _viewer_unavailable(status: int, message: str, reason: str, has_text: bool):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=status,
+                        content={"detail": message, "reason": reason, "has_text": bool(has_text)})
+
+
 @app.get("/api/references/{ref_id}/document/html")
 def reference_document_html(ref_id: int):
     """Word منسّق داخل صفحة واحدة، لعرضه في إطار داخل البرنامج."""
     _source_id, filename, mime, payload = _reference_source_row(ref_id)
     kind = _viewer_kind(filename, mime)
+    has_text = _reference_has_text(ref_id)
+    if kind == "word_legacy" or bytes(payload[:8]) == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        return _viewer_unavailable(
+            422,
+            "هذا ملف Word بصيغة قديمة (.doc) لا تُعرض داخل البرنامج. حوّله إلى .docx أو ارفع نسخة PDF، "
+            "أو استخدم تاب «النص المستخرج».",
+            "legacy_doc", has_text)
     if kind != "word":
-        raise HTTPException(status_code=415, detail="هذا السجل ليس ملف Word بصيغة .docx.")
+        return _viewer_unavailable(415, "هذا السجل ليس ملف Word بصيغة .docx.", "not_word", has_text)
+    stats: dict = {}
     try:
-        body = _docx_html_from_xml(payload)
+        body = _docx_html_from_xml(payload, stats)
+    except zipfile.BadZipFile:
+        return _viewer_unavailable(
+            422, "ملف Word تالف أو محمي بكلمة مرور، فلا يمكن فتحه. استخدم تاب «النص المستخرج»، "
+                 "أو ارفع نسخة PDF لنفس المستند.", "damaged", has_text)
     except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"تعذر عرض ملف Word: {exc}") from exc
+        return _viewer_unavailable(422, f"تعذر عرض ملف Word: {exc}", "damaged", has_text)
     if _docx_plain_length(body) == 0 and "<img" not in body:
-        raise HTTPException(status_code=422, detail=(
-            "تعذر عرض هذا الملف: لا نص ولا صورة قابلة للعرض داخله. قد يكون مستندًا محميًا أو تالفًا؛ "
-            "استخدم تاب «النص المستخرج»، أو ارفع نسخة PDF لنفس المستند."))
+        try:
+            fallback_text = _docx_xml_text(bytes(payload))
+        except Exception:
+            fallback_text = ""
+        if str(fallback_text or "").strip():
+            body = ('<p style="background:#fff8e1;color:#8a6d1a;padding:8px 12px;border-radius:6px">'
+                    'عُرض النص المستخرج من الملف نفسه؛ التنسيق الأصلي لم يكن قابلًا للعرض.</p>'
+                    + _text_blocks_html(fallback_text))
+        elif stats.get("unreadable"):
+            return _viewer_unavailable(
+                422, "صور هذا المستند بصيغة لا يمكن تحويلها داخل البرنامج، فلا شيء يُعرض. "
+                     "استخدم تاب «النص المستخرج»، أو ارفع نسخة PDF لنفس المستند.", "unreadable_images", has_text)
+        else:
+            return _viewer_unavailable(
+                422, "تعذر عرض هذا الملف: لا نص ولا صورة قابلة للعرض داخله. قد يكون مستندًا محميًا أو تالفًا؛ "
+                     "استخدم تاب «النص المستخرج»، أو ارفع نسخة PDF لنفس المستند.", "no_content", has_text)
     style = (
         "html,body{margin:0;padding:0;background:#fff;color:#111;}"
         "body{padding:28px 34px;font-family:'Segoe UI','Traditional Arabic',Arial,sans-serif;"
