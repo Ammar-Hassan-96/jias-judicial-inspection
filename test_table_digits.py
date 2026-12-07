@@ -122,6 +122,11 @@ class RefineTableTest(unittest.TestCase):
             td.read_cell = original
         self.assertEqual(out[1][1], "105 = 5 + 100")
 
+    def test_a_mid_height_stroke_is_a_digit_not_a_percent(self):
+        """قطعة بطول ثلثي الأرقام ليست علامة نسبة: ١٣٢ قُرئت «13٪» لأن هذا الشرط كان واسعًا."""
+        comp = [0, 0, 10, 35, 300]      # h=35 من أقصى ارتفاع 52
+        self.assertFalse(td._is_mark(comp, 52, 0.30))
+
 
 class TemplateFileTest(unittest.TestCase):
     def test_templates_load_for_both_scripts(self):

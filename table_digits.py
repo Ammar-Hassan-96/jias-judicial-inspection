@@ -173,6 +173,16 @@ def _percent_component(comps, ink_h):
     return None
 
 
+PCT_BAND = 0.12
+
+
+def _percent_dist(v, pool):
+    """أقرب شكل ٪ في القوالب لهذا المكوّن. الشكل وحده لا يكفي: يُقاس بالمطابقة."""
+    if not pool:
+        return 1.0
+    return min(float(np.abs(t[1] - v).mean()) for _c, t in pool)
+
+
 def _is_mark(comp, maxh, dist):
     """علامة ليست رقمًا: خط رفيع بطول الأرقام لا يشبه أي رقم.
 
@@ -182,7 +192,7 @@ def _is_mark(comp, maxh, dist):
     """
     h = comp[3] - comp[1]
     w = comp[2] - comp[0]
-    return h > 0.5 * maxh and dist > 0.28 and w <= 0.8 * h
+    return h > 0.8 * maxh and dist > 0.28 and w <= 0.8 * h
 
 
 def template_read(img):
@@ -201,7 +211,8 @@ def template_read(img):
         if v is None:
             continue
         scores = {}
-        for script, pool in pools.items():
+        for script in ("arabic", "ascii"):
+            pool = pools.get(script) or []
             if not pool:
                 continue
             best = min(pool, key=lambda t: float(np.abs(t[1] - v).mean()))
@@ -209,7 +220,7 @@ def template_read(img):
         if not scores:
             continue
         best_dist = min(s[0] for s in scores.values())
-        if _is_mark(comp, maxh, best_dist):
+        if _is_mark(comp, maxh, best_dist) or _percent_dist(v, pools.get("percent", [])) <= PCT_BAND:
             percent = True
             continue
         per.append(scores)

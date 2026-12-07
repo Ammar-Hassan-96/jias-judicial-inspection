@@ -20,6 +20,7 @@ FONTS = [
 ]
 SIZES = (40, 64)
 AR = "٠١٢٣٤٥٦٧٨٩"
+PCT = "٪%"
 EN = "0123456789"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "table_digit_templates.json")
 
@@ -44,7 +45,7 @@ def main():
                 font = ImageFont.truetype(path, size)
             except Exception:
                 continue
-            for script, chars in (("arabic", AR), ("ascii", EN)):
+            for script, chars in (("arabic", AR), ("ascii", EN), ("percent", PCT)):
                 for ch in chars:
                     im = Image.new("L", (size * 2, size * 2), 255)
                     ImageDraw.Draw(im).text((size // 2, size // 3), ch, font=font, fill=0)
