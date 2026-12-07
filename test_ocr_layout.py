@@ -6,8 +6,21 @@ import pytesseract
 
 import ocr_layout
 
-TESSDATA = os.environ.get("JIAS_TEST_TESSDATA", os.path.expanduser("~/ocr/assets/tessdata"))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_BUNDLED_TESSDATA = os.path.join(_HERE, "offline_ocr")
+# الحزمة العربية تسافر مع البرنامج، فالاختبار يستخدمها بدل مسار شخصي.
+TESSDATA = (os.environ.get("JIAS_TEST_TESSDATA")
+            or (_BUNDLED_TESSDATA if os.path.isfile(os.path.join(_BUNDLED_TESSDATA, "ara.traineddata"))
+                else os.path.expanduser("~/ocr/assets/tessdata")))
 NASKH = "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf"
+
+
+def _require_ocr(case):
+    """الاختبار يحتاج محركًا عربيًا وخطًا عربيًا؛ غيابهما بيئة لا فشل كود."""
+    if not os.path.isfile(os.path.join(TESSDATA, "ara.traineddata")):
+        case.skipTest("حزمة العربية غير موجودة في " + TESSDATA)
+    if not os.path.isfile(NASKH):
+        case.skipTest("خط Noto Naskh العربي غير مثبت على هذا الجهاز")
 
 
 def _font(size):
@@ -79,6 +92,7 @@ def _gray(img):
 
 class LayoutReconstructionTest(unittest.TestCase):
     def test_ruled_table_becomes_a_grid(self):
+        _require_ocr(self)
         img = _table_page()
         boxes = _boxes_from_tesseract(img)
         self.assertTrue(boxes, "OCR produced no words; check the Arabic tessdata path")
@@ -92,6 +106,7 @@ class LayoutReconstructionTest(unittest.TestCase):
         self.assertTrue(ocr_layout.render_markdown(blocks).startswith("|"))
 
     def test_two_columns_keep_reading_order(self):
+        _require_ocr(self)
         img = _two_column_page()
         boxes = _boxes_from_tesseract(img)
         blocks = ocr_layout.build_blocks(_gray(img), boxes)

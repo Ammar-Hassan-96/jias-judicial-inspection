@@ -28,7 +28,8 @@ Tesseract-OCR/
 tessdata/
 ollama/
 runtime/
-offline_wheels/
+offline_wheels/*
+!offline_wheels/numpy-2.2.6-cp313-cp313-win_amd64.whl
 
 # مخرجات البناء
 build/

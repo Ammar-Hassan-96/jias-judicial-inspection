@@ -2261,6 +2261,67 @@ def _detect_table_grid(gray) -> bool:
     except Exception:
         return False
 
+def _word_boxes_from_data(data):
+    """Word boxes straight from Tesseract's own data, in the order it read them."""
+    boxes = []
+    for index, word in enumerate(data.get("text", [])):
+        word = (word or "").strip()
+        if not word:
+            continue
+        try:
+            confidence = float(data["conf"][index])
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        if confidence < 0:
+            continue
+        try:
+            left, top = int(data["left"][index]), int(data["top"][index])
+            width, height = int(data["width"][index]), int(data["height"][index])
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        boxes.append({"text": word, "x0": left, "x1": left + width, "y0": top, "y1": top + height})
+    return boxes
+
+
+def _structured_page_text(img, data):
+    """Rebuild the page's structure from the word boxes.
+
+    A ruled table comes back as a real grid and a two-column page comes back column by
+    column, right to left, instead of one interleaved block of lines. If the layout
+    module or OpenCV is missing, the caller keeps the plain line output.
+    """
+    try:
+        import numpy as np
+        import ocr_layout
+    except Exception:
+        return "", {}
+    try:
+        boxes = _word_boxes_from_data(data)
+        if not boxes:
+            return "", {}
+        blocks = ocr_layout.build_blocks(np.array(img.convert("L")), boxes)
+        if not blocks:
+            return "", {}
+        first = blocks[0]
+        if first.get("type") == "table":
+            rows = first.get("rows") or []
+            width = max((len(r) for r in rows), default=0)
+            if len(rows) >= 2 and width >= 2:
+                return ocr_layout.render_markdown(blocks), {
+                    "table_reconstructed": True,
+                    "table_rows": len(rows),
+                    "table_columns": width,
+                }
+            return "", {}
+        if int(first.get("columns", 1) or 1) > 1:
+            return ocr_layout.render_markdown(blocks), {
+                "table_reconstructed": False,
+                "columns": int(first["columns"]),
+            }
+    except Exception:
+        return "", {}
+    return "", {}
+
 def _ocr_image_with_confidence(img_bytes: bytes) -> tuple[str, dict]:
     pyt, Image = _prepare_tesseract()
     try:
@@ -2301,6 +2362,7 @@ def _ocr_image_with_confidence(img_bytes: bytes) -> tuple[str, dict]:
                 pass
     if current_words:
         lines.append(" ".join(current_words))
+    structured_text, structure_info = _structured_page_text(img, data)
     mean_confidence = sum(confidences) / len(confidences) if confidences else 0.0
     confident_ratio = sum(value >= 50 for value in confidences) / len(confidences) if confidences else 0.0
     try:
@@ -2331,13 +2393,14 @@ def _ocr_image_with_confidence(img_bytes: bytes) -> tuple[str, dict]:
         table_detected = _detect_table_grid(gray)
     except Exception:
         dark_ratio, ink_coverage, table_detected = 0.0, 1.0, False
-    return "\n".join(lines), {"mean_confidence": round(mean_confidence, 1),
+    return (structured_text or "\n".join(lines)), {"mean_confidence": round(mean_confidence, 1),
                                "confident_word_ratio": round(confident_ratio, 3),
                                "word_count": len(confidences),
                                "dark_ratio": round(dark_ratio, 4),
                                "ink_coverage": round(ink_coverage, 3),
                                "table_detected": table_detected,
-                               "_digit_boxes": digit_boxes}
+                               "_digit_boxes": digit_boxes,
+                               **structure_info}
 
 def _ocr_confidence_acceptable(metrics: dict) -> bool:
     """A confidence estimate is a failure gate, not proof of textual correctness.
@@ -2355,7 +2418,10 @@ def _ocr_confidence_acceptable(metrics: dict) -> bool:
     dark_ratio = float(metrics.get("dark_ratio", 0) or 0)
     if dark_ratio >= 0.005 and float(metrics.get("ink_coverage", 1) or 0) < 0.6:
         return False
-    if metrics.get("table_detected"):
+    # A table page is no longer rejected on sight: when the grid was rebuilt with
+    # rows and columns the text is usable. Only an unreconstructed table stays
+    # review-gated, because its cells would arrive merged into one line.
+    if metrics.get("table_detected") and not metrics.get("table_reconstructed"):
         return False
     return True
 
