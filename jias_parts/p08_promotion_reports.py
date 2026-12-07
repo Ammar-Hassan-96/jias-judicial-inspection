@@ -19,12 +19,7 @@ def save_monthly_stats_record(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (stat_month, branch, entity_name, target_rate, general_stats_json, members_stats_json, applied_model, report_text, official_letter))
 
-    # 2. الحفظ في جدول أعمال المنظومة العام ليظهر في قسم البحث
-    full_content = f"النسبة المستهدفة: {target_rate}%\nالنموذج المطبق: {applied_model}\n\n=== تقرير الفحص ===\n{report_text}\n\n=== المكاتبة الرسمية ===\n{official_letter}"
-    cursor.execute("""
-        INSERT INTO work_items (category, reference_no, title, branch, content)
-        VALUES (?, ?, ?, ?, ?)
-    """, ("إحصاء شهري", stat_month, f"فحص إحصائية شهر {stat_month} - {entity_name}", branch, full_content))
+    # لا نسخة ثانية في جدول work_items: البحث يقرأ السجل التاريخي نفسه، فنسخة ثانية تعني نتيجة مكررة.
 
     conn.commit()
     conn.close()
@@ -666,11 +661,6 @@ def finalize_promotion_report(
         conn.execute("""UPDATE promotion_workspaces SET full_report_draft=?, audit_log_json=?,
                         status='معتمد نهائياً' WHERE id=?""",
                      (text, json.dumps(audit, ensure_ascii=False), ws_id))
-        conn.execute("""INSERT INTO work_items (category, reference_no, title, branch, content)
-                        VALUES (?, ?, ?, ?, ?)""",
-                     ("تقرير ترقية", f"{ws['period_start']} إلى {ws['period_end']}",
-                      f"تقرير ترقية سنوي: {ws['member_name']} ({ws['member_rank']})",
-                      ws["prosecution_name"], text))
     return {"status": "success", "message": "تم اعتماد تقرير الترقية وحفظه.",
             "final_report_text": text}
 

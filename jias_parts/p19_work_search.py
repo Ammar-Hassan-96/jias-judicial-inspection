@@ -53,6 +53,12 @@ def search_work_items(q: str = ""):
                       "FROM correspondence_workspaces ORDER BY id DESC LIMIT 500"):
             add("correspondence", r[0], "correspondence", r[3],
                 f"{r[1] or 'مكاتبة'}: {r[4] or ''}", r[2], f"الحالة: {r[5] or ''}", r[6])
+        for r in rows("SELECT id, stat_month, branch, entity_name, target_rate, report_text, "
+                      "official_letter, created_at FROM monthly_stats_history ORDER BY id DESC LIMIT 500"):
+            body = "\n".join(part for part in (r[5], r[6]) if (part or "").strip())
+            add("monthly_stats", r[0], "monthly_stats", r[1],
+                f"إحصاء شهري: {r[1]} - {r[3] or ''}", r[2],
+                body or f"النسبة المستهدفة: {r[4]}%", r[7])
         for r in rows("SELECT id, member_name, member_rank, prosecution_name, period_start, "
                       "period_end, status, created_at FROM promotion_workspaces ORDER BY id DESC LIMIT 500"):
             add("promotion", r[0], "promotion", "", f"تقرير ترقية: {r[1] or ''}", r[3],

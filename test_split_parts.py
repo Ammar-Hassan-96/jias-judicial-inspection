@@ -3,7 +3,7 @@
 import hashlib, re, subprocess, unittest, shutil
 from pathlib import Path
 HERE = Path(__file__).parent
-ORIGINAL_SCRIPT_SHA256 = "2e850216e06b207effd1f03e9d5e7326cb79d1edb1f79dbf06ad666dd92a6d97"   # بصمة JS بعد تغيير كلمة المرور (v7_16) وبعد شجرة فولدرات المكتبة؛ تُعاد ضبطها عمدًا مع كل تغيير واجهة
+ORIGINAL_SCRIPT_SHA256 = "9a845a9689bd4f221a2abf7f29dd696b268b0760d395a1cb21b7e6d88837d757"   # بصمة JS بعد تغيير كلمة المرور (v7_16) وبعد شجرة فولدرات المكتبة؛ تُعاد ضبطها عمدًا مع كل تغيير واجهة
 OLD_NORMALIZE = '''
 _AR_DIACRITICS = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u0640]")
 def normalize_ar(text):
@@ -24,7 +24,7 @@ def _parts_source():
 class SplitParts(unittest.TestCase):
     def test_script_split_is_byte_identical(self):
         import json
-        names = ["s01_vault_health_and_core","s02_inspections_analysis","s03_monthly_stats","s04_promotion_reports","s05_correspondence","s06_search_and_saved_work","s07_legal_and_templates_overview","s08_legal_library_database","s09_templates_library"]
+        names = ["s01_vault_health_and_core","s02_inspections_analysis","s03_monthly_stats","s04_promotion_reports","s05_correspondence","s06_search_and_saved_work","s07_legal_and_templates_overview","s08_legal_library_database","s09_templates_library","s10_orphans"]
         joined = (HERE / "js/shared.js").read_text(encoding="utf-8") + "".join((HERE / f"js/parts/{n}.js").read_text(encoding="utf-8") for n in names)
         self.assertEqual(hashlib.sha256(joined.encode("utf-8")).hexdigest(), ORIGINAL_SCRIPT_SHA256)
     def test_shared_loads_before_script_in_page(self):

@@ -302,7 +302,13 @@ def set_reference_approval(ref_id: int, request: ReferenceApprovalRequest):
 @app.delete("/api/references/{ref_id}")
 def delete_reference(ref_id: int):
     with closing(sqlite3.connect(DB_NAME)) as conn, conn:
-        conn.execute("DELETE FROM reference_sources WHERE reference_id = ?", (ref_id,))
+        # كل ما اشتُقّ من المستند يذهب معه: النص المقروء آليًا، ووحدات الخريطة، والملفات، ثم السجل نفسه.
+        # كان الحذف يترك النص المشتق في القاعدة بعد أن يظن المستخدم أنه حذف الملف.
+        for child in ("reference_sources", "reference_derived_text", "reference_units"):
+            try:
+                conn.execute(f"DELETE FROM {child} WHERE reference_id = ?", (ref_id,))
+            except Exception:
+                pass
         conn.execute("DELETE FROM reference_docs WHERE id = ?", (ref_id,))
     return {"status": "success"}
 

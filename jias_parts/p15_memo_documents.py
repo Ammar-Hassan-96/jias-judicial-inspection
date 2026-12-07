@@ -172,6 +172,8 @@ def get_memo(memo_id: int):
 @app.delete("/api/memos/{memo_id}")
 def delete_memo(memo_id: int):
     conn = sqlite3.connect(DB_NAME)
+    # صور المذكرة تُحذف معها: كانت تبقى في القاعدة ببايتاتها بعد حذف المذكرة.
+    conn.execute("DELETE FROM memo_images WHERE memo_id=?", (memo_id,))
     cur = conn.execute("DELETE FROM memo_documents WHERE id=?", (memo_id,))
     conn.commit()
     deleted = cur.rowcount > 0

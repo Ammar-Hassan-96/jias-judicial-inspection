@@ -1593,7 +1593,13 @@ def set_reference_approval(ref_id: int, request: ReferenceApprovalRequest):
 @app.delete("/api/references/{ref_id}")
 def delete_reference(ref_id: int):
     with closing(sqlite3.connect(DB_NAME)) as conn, conn:
-        conn.execute("DELETE FROM reference_sources WHERE reference_id = ?", (ref_id,))
+        # كل ما اشتُقّ من المستند يذهب معه: النص المقروء آليًا، ووحدات الخريطة، والملفات، ثم السجل نفسه.
+        # كان الحذف يترك النص المشتق في القاعدة بعد أن يظن المستخدم أنه حذف الملف.
+        for child in ("reference_sources", "reference_derived_text", "reference_units"):
+            try:
+                conn.execute(f"DELETE FROM {child} WHERE reference_id = ?", (ref_id,))
+            except Exception:
+                pass
         conn.execute("DELETE FROM reference_docs WHERE id = ?", (ref_id,))
     return {"status": "success"}
 
@@ -3498,12 +3504,7 @@ def save_monthly_stats_record(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (stat_month, branch, entity_name, target_rate, general_stats_json, members_stats_json, applied_model, report_text, official_letter))
 
-    # 2. الحفظ في جدول أعمال المنظومة العام ليظهر في قسم البحث
-    full_content = f"النسبة المستهدفة: {target_rate}%\nالنموذج المطبق: {applied_model}\n\n=== تقرير الفحص ===\n{report_text}\n\n=== المكاتبة الرسمية ===\n{official_letter}"
-    cursor.execute("""
-        INSERT INTO work_items (category, reference_no, title, branch, content)
-        VALUES (?, ?, ?, ?, ?)
-    """, ("إحصاء شهري", stat_month, f"فحص إحصائية شهر {stat_month} - {entity_name}", branch, full_content))
+    # لا نسخة ثانية في جدول work_items: البحث يقرأ السجل التاريخي نفسه، فنسخة ثانية تعني نتيجة مكررة.
 
     conn.commit()
     conn.close()
@@ -4145,11 +4146,6 @@ def finalize_promotion_report(
         conn.execute("""UPDATE promotion_workspaces SET full_report_draft=?, audit_log_json=?,
                         status='معتمد نهائياً' WHERE id=?""",
                      (text, json.dumps(audit, ensure_ascii=False), ws_id))
-        conn.execute("""INSERT INTO work_items (category, reference_no, title, branch, content)
-                        VALUES (?, ?, ?, ?, ?)""",
-                     ("تقرير ترقية", f"{ws['period_start']} إلى {ws['period_end']}",
-                      f"تقرير ترقية سنوي: {ws['member_name']} ({ws['member_rank']})",
-                      ws["prosecution_name"], text))
     return {"status": "success", "message": "تم اعتماد تقرير الترقية وحفظه.",
             "final_report_text": text}
 
@@ -4694,11 +4690,6 @@ def finalize_correspondence_item(ws_id: int, final_text: str = Form(...)):
 
     cursor.execute("UPDATE correspondence_workspaces SET draft_text=?, status='معتمد نهائياً', audit_log_json=? WHERE id=?",
                    (final_text, json.dumps(logs, ensure_ascii=False), ws_id))
-
-    cursor.execute("""
-        INSERT INTO work_items (category, reference_no, title, branch, content)
-        VALUES (?, ?, ?, ?, ?)
-    """, (ws[0], f"{ws[2]} {ws[3]}".strip(), f"{ws[0]}: {ws[4]} - ({ws[1]})", ws[0], final_text))
 
     conn.commit()
     conn.close()
@@ -5855,6 +5846,8 @@ def get_memo(memo_id: int):
 @app.delete("/api/memos/{memo_id}")
 def delete_memo(memo_id: int):
     conn = sqlite3.connect(DB_NAME)
+    # صور المذكرة تُحذف معها: كانت تبقى في القاعدة ببايتاتها بعد حذف المذكرة.
+    conn.execute("DELETE FROM memo_images WHERE memo_id=?", (memo_id,))
     cur = conn.execute("DELETE FROM memo_documents WHERE id=?", (memo_id,))
     conn.commit()
     deleted = cur.rowcount > 0
@@ -7558,6 +7551,12 @@ def search_work_items(q: str = ""):
                       "FROM correspondence_workspaces ORDER BY id DESC LIMIT 500"):
             add("correspondence", r[0], "correspondence", r[3],
                 f"{r[1] or 'مكاتبة'}: {r[4] or ''}", r[2], f"الحالة: {r[5] or ''}", r[6])
+        for r in rows("SELECT id, stat_month, branch, entity_name, target_rate, report_text, "
+                      "official_letter, created_at FROM monthly_stats_history ORDER BY id DESC LIMIT 500"):
+            body = "\n".join(part for part in (r[5], r[6]) if (part or "").strip())
+            add("monthly_stats", r[0], "monthly_stats", r[1],
+                f"إحصاء شهري: {r[1]} - {r[3] or ''}", r[2],
+                body or f"النسبة المستهدفة: {r[4]}%", r[7])
         for r in rows("SELECT id, member_name, member_rank, prosecution_name, period_start, "
                       "period_end, status, created_at FROM promotion_workspaces ORDER BY id DESC LIMIT 500"):
             add("promotion", r[0], "promotion", "", f"تقرير ترقية: {r[1] or ''}", r[3],
@@ -7594,6 +7593,120 @@ def _require_usable_template(conn, template_id):
                 409,
                 "النموذج المختار بلا نص مقروء، فلن يُستخدم في التوليد. اختر نموذجًا آخر أو أعد رفع النموذج بصيغة فيها نص.")
     return row
+# -*- coding: utf-8 -*-
+"""سجلات يتيمة: صفوف بقيت بعد حذف سجلها الأصلي.
+
+كانت القيود المعلنة في المخطط لا تعمل (PRAGMA foreign_keys كان مغلقًا)، فكل حذف سابق
+كان يترك خلفه نصًا مشتقًا أو صورًا أو وحدات خريطة بلا سجل. هذه المسارات تعرض العدد
+والمساحة المتوقعة، ولا تحذف شيئًا إلا بضغطة صريحة من المستخدم.
+"""
+
+ORPHAN_LINKS = (
+    # (جدول الابن، العمود، جدول الأب، عمود الأب، تعبير الحجم بالبايت)
+    ("memo_images", "memo_id", "memo_documents", "id", "COALESCE(LENGTH(file_bytes),0)"),
+    ("reference_sources", "reference_id", "reference_docs", "id", "COALESCE(LENGTH(file_bytes),0)"),
+    ("reference_derived_text", "reference_id", "reference_docs", "id",
+     "COALESCE(LENGTH(text),0)+COALESCE(LENGTH(search_text),0)"),
+    ("reference_units", "reference_id", "reference_docs", "id", "COALESCE(LENGTH(preview),0)"),
+)
+
+
+def _orphan_where(child, col, parent, pcol) -> str:
+    return f"{col} IS NOT NULL AND {col} <> 0 AND {col} NOT IN (SELECT {pcol} FROM {parent})"
+
+
+def scan_orphans(conn) -> list:
+    """عدد الصفوف اليتيمة وحجمها التقديري لكل علاقة أبوة."""
+    found = []
+    for child, col, parent, pcol, size_expr in ORPHAN_LINKS:
+        try:
+            where = _orphan_where(child, col, parent, pcol)
+            row = conn.execute(
+                f"SELECT COUNT(*), COALESCE(SUM({size_expr}),0) FROM {child} WHERE {where}").fetchone()
+        except Exception:
+            continue          # جدول غير موجود في خزنة قديمة: لا نُفشل الشاشة بسببه
+        count, size = int(row[0] or 0), int(row[1] or 0)
+        if count:
+            found.append({"table": child, "column": col, "parent": parent,
+                          "rows": count, "bytes": size})
+    return found
+
+
+def delete_orphans(conn) -> dict:
+    """يحذف الصفوف اليتيمة فقط. لا يمسّ أي صف له سجل أصلي."""
+    deleted, freed = 0, 0
+    for child, col, parent, pcol, size_expr in ORPHAN_LINKS:
+        try:
+            where = _orphan_where(child, col, parent, pcol)
+            size = conn.execute(
+                f"SELECT COALESCE(SUM({size_expr}),0) FROM {child} WHERE {where}").fetchone()[0]
+            cur = conn.execute(f"DELETE FROM {child} WHERE {where}")
+            deleted += int(cur.rowcount or 0)
+            freed += int(size or 0)
+        except Exception:
+            continue
+    return {"deleted_rows": deleted, "freed_bytes": freed}
+
+
+def _deleted_phrase(count: int) -> str:
+    """صيغة عربية سليمة للعدد مع الصفة: صف واحد يتيم، صفّان يتيمان، ٥ صفوف يتيمة، ١٢ صفًا يتيمًا."""
+    if count == 1:
+        return "صف واحد يتيم"
+    if count == 2:
+        return "صفّان يتيمان"
+    if 3 <= count <= 10:
+        return f"{count} صفوف يتيمة"
+    return f"{count} صفًا يتيمًا"
+
+
+def _size_phrase(size: int) -> str:
+    if size < 1024:
+        return f"{size} بايت"
+    if size < 1024 * 1024:
+        return f"{max(1, round(size / 1024))} كيلوبايت"
+    return f"{round(size / (1024 * 1024), 1)} ميجابايت"
+
+
+def _db_size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+@app.get("/api/system/orphans")
+def system_orphans():
+    """كم صفًا يتيمًا في الخزنة، وكم مساحة يشغل، دون أي حذف."""
+    tables = []
+    with closing(sqlite3.connect(DB_NAME)) as conn:
+        tables = scan_orphans(conn)
+    total_rows = sum(item["rows"] for item in tables)
+    total_bytes = sum(item["bytes"] for item in tables)
+    return {"tables": tables, "total_rows": total_rows, "total_bytes": total_bytes,
+            "database_bytes": _db_size(DB_NAME)}
+
+
+@app.post("/api/system/orphans/clean")
+def clean_system_orphans(confirm: bool = Form(False)):
+    """تنظيف السجلات اليتيمة — لا يعمل إلا بتأكيد صريح من المستخدم."""
+    if not confirm:
+        raise HTTPException(status_code=400, detail="التنظيف يحتاج تأكيدًا صريحًا قبل التنفيذ.")
+    before = _db_size(DB_NAME)
+    with closing(sqlite3.connect(DB_NAME)) as conn, conn:
+        result = delete_orphans(conn)
+    # VACUUM لا يعمل داخل معاملة؛ لذلك يُنفَّذ على اتصال مستقل بعد الحذف، وهو ما يُعيد المساحة للملف فعلًا.
+    try:
+        with closing(sqlite3.connect(DB_NAME)) as vacuum_conn:
+            vacuum_conn.execute("VACUUM")
+    except Exception:
+        pass
+    after = _db_size(DB_NAME)
+    return {"status": "success", "deleted_rows": result["deleted_rows"],
+            "freed_bytes": result["freed_bytes"], "database_before": before,
+            "database_after": after, "reclaimed_bytes": max(0, before - after),
+            "message": (f"حُذف {_deleted_phrase(result['deleted_rows'])} "
+                        f"(نحو {_size_phrase(result['freed_bytes'])} من البيانات)."
+                        if result["deleted_rows"] else "لا توجد سجلات يتيمة.")}
 @app.get("/api/templates/list")
 async def list_guideline_templates():
     conn = sqlite3.connect(DB_NAME)

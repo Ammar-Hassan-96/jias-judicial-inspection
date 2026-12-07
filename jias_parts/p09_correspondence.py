@@ -539,11 +539,6 @@ def finalize_correspondence_item(ws_id: int, final_text: str = Form(...)):
     cursor.execute("UPDATE correspondence_workspaces SET draft_text=?, status='معتمد نهائياً', audit_log_json=? WHERE id=?",
                    (final_text, json.dumps(logs, ensure_ascii=False), ws_id))
 
-    cursor.execute("""
-        INSERT INTO work_items (category, reference_no, title, branch, content)
-        VALUES (?, ?, ?, ?, ?)
-    """, (ws[0], f"{ws[2]} {ws[3]}".strip(), f"{ws[0]}: {ws[4]} - ({ws[1]})", ws[0], final_text))
-
     conn.commit()
     conn.close()
     return {"status": "success", "message": f"تم اعتماد ({ws[0]}) وحفظها مع المستندات وسجل المراجعة في المنظومة بنجاح."}

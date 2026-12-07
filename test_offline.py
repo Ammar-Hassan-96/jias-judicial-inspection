@@ -10,7 +10,8 @@ from pathlib import Path
 import offline_guard
 
 HERE = Path(__file__).resolve().parent
-ALLOWED_HOSTS = {"127.0.0.1", "localhost", "www.w3.org"}   # w3.org only appears in XML/SVG namespace names, never fetched
+ALLOWED_HOSTS = {"127.0.0.1", "localhost", "www.w3.org", "schemas.openxmlformats.org"}
+# w3.org and schemas.openxmlformats.org only appear inside XML/SVG/DOCX namespace names, never fetched
 
 
 class StaticAuditTests(unittest.TestCase):

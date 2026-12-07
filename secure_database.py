@@ -183,6 +183,7 @@ def connect(database: str | os.PathLike[str], *args, **kwargs):
         # In-memory databases are used only by isolated checks and are never persisted.
         conn = _sqlcipher.connect(path, *args, **kwargs)
         conn.execute("PRAGMA key = 'in-memory-only-test-db'")
+        conn.execute("PRAGMA foreign_keys = ON")
         return conn
     if path.startswith("file:"):
         raise VaultEncryptionError("روابط SQLite المباشرة غير مسموح بها في خزنة JIAS.")
@@ -196,6 +197,9 @@ def connect(database: str | os.PathLike[str], *args, **kwargs):
     try:
         conn.execute(f"PRAGMA key = \"x'{key.hex()}\"")
         conn.execute("PRAGMA cipher_memory_security = ON")
+        # القيود المعلنة في المخطط (ON DELETE CASCADE) لا تعمل في SQLite إلا بتشغيل هذا العلم على كل اتصال،
+        # وكان مغلقًا فتُركت صفوف يتيمة بعد كل حذف.
+        conn.execute("PRAGMA foreign_keys = ON")
         version = conn.execute("PRAGMA cipher_version").fetchone()
         if not version or not version[0]:
             raise VaultEncryptionError("لم يتم تحميل SQLCipher؛ أُوقف فتح الخزنة حمايةً للبيانات.")
