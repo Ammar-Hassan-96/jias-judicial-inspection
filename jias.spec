@@ -37,13 +37,16 @@ for doc in glob.glob(os.path.join(BASE, "*.txt")):
     datas.append((doc, "."))
 
 # ملفات jias_parts تُقرأ وتُنفَّذ وقت التشغيل، فلا يراها التحليل الآلي.
-# لذلك تُذكر كل وحدات المشروع والمكتبات التي تستخدمها صراحةً هنا.
-hiddenimports = [
-    "approved_map", "arabic_text", "assistant", "check_device", "completed_case_service",
-    "digit_reader", "drafting_memory", "inspection_engine", "jias_support",
-    "jias_verification_gate", "lan_access", "longdoc_chunking", "longdoc_engine",
-    "model_selector", "numeric_audit", "offline_guard", "phase3_engine", "project_review",
-    "retrieval", "secure_database", "stats_engine", "witness_checks", "vault_backup",
+# وحدات المشروع في جذر المجلد تُجمع آليًا من الملفات الموجودة نفسها (glob)، فلا تُنسى
+# وحدة جديدة عند إضافتها. تُستثنى ملفات الاختبار ونقطة التشغيل.
+_project_modules = sorted(
+    os.path.splitext(os.path.basename(_p))[0]
+    for _p in glob.glob(os.path.join(BASE, "*.py"))
+    if not os.path.basename(_p).startswith("test_")
+    and os.path.basename(_p) not in ("jias_exe_entry.py", "verify_exe_bundle.py")
+)
+
+hiddenimports = _project_modules + [
     "fastapi", "starlette", "pydantic", "pydantic_settings", "fitz", "docx", "pytesseract",
     "PIL", "PIL.Image", "rank_bm25", "httpx", "httpcore", "multipart", "python_multipart",
     "sqlcipher3", "sqlcipher3.dbapi2", "anyio", "h11", "click", "typing_extensions",

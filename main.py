@@ -23,6 +23,7 @@ PARTS = [
     "p13_inspection_records",
     "p15_memo_documents",
     "p16_library_index",
+    "p17_zip_staging",
     "p12_templates_list_and_static_serving"
 ]
 

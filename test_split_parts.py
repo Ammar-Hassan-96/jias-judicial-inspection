@@ -3,7 +3,7 @@
 import hashlib, re, subprocess, unittest, shutil
 from pathlib import Path
 HERE = Path(__file__).parent
-ORIGINAL_SCRIPT_SHA256 = "f2379c2d38052fc1922d7895eda323714c4cef4ae6351afe0f1d10b936d484d7"   # بصمة JS بعد تغيير كلمة المرور (v7_16) وبعد شجرة فولدرات المكتبة؛ تُعاد ضبطها عمدًا مع كل تغيير واجهة
+ORIGINAL_SCRIPT_SHA256 = "2b46b0c1757275e0cc6d50ec0fb8e1915d7e2e1e1d8c498d76b752ff059e7460"   # بصمة JS بعد تغيير كلمة المرور (v7_16) وبعد شجرة فولدرات المكتبة؛ تُعاد ضبطها عمدًا مع كل تغيير واجهة
 OLD_NORMALIZE = '''
 _AR_DIACRITICS = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u0640]")
 def normalize_ar(text):
@@ -46,9 +46,12 @@ class SplitParts(unittest.TestCase):
     def test_python_parts_equal_original_main(self):
         # AST of all parts together == AST of main.py before the split (only the static-file whitelist differs on purpose)
         import ast
+        _skip_assign = {"ALLOWED_STATIC_NAMES", "_STATIC_ROOT_FILES", "_STATIC_JS_DIRS", "_STATIC_EXTS"}
         def tree(src):
             t = ast.parse(src)
-            t.body = [n for n in t.body if not (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "ALLOWED_STATIC_NAMES") and not (isinstance(n, ast.FunctionDef) and n.name == "serve_static")]
+            t.body = [n for n in t.body
+                      if not (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in _skip_assign)
+                      and not (isinstance(n, ast.FunctionDef) and n.name in ("serve_static", "_build_allowed_static_names"))]
             return ast.dump(t)
         old = (HERE / "qa_fixtures/main_before_parts.py.txt").read_text(encoding="utf-8")
         self.assertEqual(tree(_parts_source()), tree(old))

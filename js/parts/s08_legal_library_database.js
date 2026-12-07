@@ -53,7 +53,9 @@ if (btnSubmitLegalDeposit) {
             alert("اختر ملف المكتبة أولاً (PDF أو Word أو ZIP أو صورة).");
             return;
         }
-        const reviewedZipDocs=file&&/\.zip$/i.test(file.name)?getReviewedZipDocuments(fileInput):null;
+        const zipState=file&&/\.zip$/i.test(file.name)?legalZipSession(fileInput):null;
+        if(file&&/\.zip$/i.test(file.name)&&!zipState){alert("انتظر ظهور قائمة مستندات الأرشيف، ثم أعد اختيار الملف إن لم تظهر.");return;}
+        if(zipState&&!zipState.confirmed){alert("أكّد أولاً أنك راجعت قائمة مستندات الأرشيف ومقتطفاتها.");return;}
         const pdfReviewComplete=Boolean(file&&/\.pdf$/i.test(file.name)&&pdfReviewState?.fileName===file.name&&pdfReviewState.sessionId&&(pdfReviewState.candidates||[]).every(row=>pdfReviewState.decisions?.[row.page]));
         const wordReviewConfirmed=Boolean(document.getElementById("legal-word-review-confirm")?.checked&&document.getElementById("legal-word-review-text")?.value.trim());
 
@@ -61,10 +63,11 @@ if (btnSubmitLegalDeposit) {
         btnSubmitLegalDeposit.textContent = "⏳ جاري رفع الملفات إلى المكتبة...";
 
         const fd = new FormData();
-        fd.append("file", file);
+        // الأرشيف يُرفع مرة واحدة عند المراجعة، والإيداع يقرأ النسخة المحفوظة نفسها
+        if(zipState){fd.append("zip_session_id",zipState.token);fd.append("review_confirmed","true");}
+        else{fd.append("file",file);}
         if(pdfReviewComplete)fd.append("pdf_review_session_id",pdfReviewState.sessionId);
         if(/\.docx$/i.test(file.name)&&wordReviewConfirmed)fd.append("reviewed_text",document.getElementById("legal-word-review-text").value);
-        if(/\.zip$/i.test(file.name)&&reviewedZipDocs){fd.append("reviewed_zip_texts_json",JSON.stringify(reviewedZipDocs));fd.append("review_confirmed","true");}
 
         try {
             const res = await fetch("/api/legal/deposit", { method: "POST", body: fd });

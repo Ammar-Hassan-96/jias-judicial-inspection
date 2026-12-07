@@ -281,6 +281,126 @@ function getReviewedZipDocuments(input){
     return state.docs.map((doc,index)=>({source:doc.source,text:state.textareas[index].value}));
 }
 
+// ---------- مراجعة أرشيف المكتبة: رفع واحد، ملخص مرقّم، ورسالة صريحة عند الفشل ----------
+const legalZipReviewState = new WeakMap();
+
+async function legalZipLimits(){
+    try{
+        const res=await fetch("/api/upload-limits");
+        if(!res.ok)return null;
+        return await res.json();
+    }catch(error){return null;}
+}
+
+function legalZipLimitsText(limits){
+    if(!limits)return "";
+    return `الحدود الفعلية الآن: حجم الملف ${limits.max_upload_mb} ميجابايت، عدد ملفات الأرشيف ${limits.zip_max_entries}، وإجمالي ما بعد فك الضغط ${limits.zip_max_total_mb} ميجابايت.`;
+}
+
+async function loadLegalZipReview(file,slot){
+    if(!slot)return;
+    slot.querySelector("[data-legal-zip-review]")?.remove();
+    const input=document.getElementById("legal-file-input");
+    legalZipReviewState.delete(input);
+    const panel=document.createElement("section");
+    panel.dataset.legalZipReview="true";
+    panel.className="legal-zip-review";
+    const heading=document.createElement("h4");heading.textContent="مراجعة مستندات ZIP قبل الإيداع";
+    const status=document.createElement("p");status.className="legal-zip-status";status.setAttribute("role","status");
+    status.textContent="جارٍ فحص الأرشيف واستخراج نص كل مستند… الملف يُرفع مرة واحدة فقط، ثم يُودع من النسخة المحفوظة.";
+    const list=document.createElement("div");list.className="legal-zip-list";
+    const pager=document.createElement("div");pager.className="legal-zip-pager";pager.hidden=true;
+    const confirmWrap=document.createElement("label");confirmWrap.className="legal-zip-confirm";confirmWrap.hidden=true;
+    const confirmBox=document.createElement("input");confirmBox.type="checkbox";
+    const confirmText=document.createElement("span");
+    confirmText.textContent="راجعت قائمة المستندات ومقتطفاتها وقابلتها بأصل الأرشيف؛ وكل سجل يبقى بانتظار مراجعة الأصل قبل الاعتماد.";
+    confirmWrap.append(confirmBox,confirmText);
+    panel.append(heading,status,list,pager,confirmWrap);slot.appendChild(panel);
+    try{
+        const fd=new FormData();fd.append("file",file);
+        const res=await fetch("/api/document-review/zip-review",{method:"POST",body:fd});
+        const data=await res.json().catch(()=>({}));
+        if(!res.ok)throw new Error(data.detail||"تعذرت مراجعة الأرشيف.");
+        if(!input?.files?.[0]||depositFileSignature(input.files[0])!==depositFileSignature(file))return;
+        legalZipReviewState.set(input,{token:data.token,signature:depositFileSignature(file),
+            total:data.total,page:data.page,pages:data.pages,confirmed:false});
+        renderLegalZipPage(panel,data,input);
+    }catch(error){
+        await showLegalZipFailure(panel,status,error);
+    }
+}
+
+async function showLegalZipFailure(panel,status,error){
+    const limits=await legalZipLimits();
+    const networkFailure=error instanceof TypeError;
+    if(status)status.classList.add("is-error");
+    if(status)status.textContent=networkFailure
+        ? `انقطع الاتصال بالسيرفر قبل انتهاء مراجعة الأرشيف، فلم يُحفظ شيء. غالبًا الملف أكبر من طاقة الجهاز. ${legalZipLimitsText(limits)} قسّم المكتبة إلى أرشيفات أصغر (نحو 200 ملف أو 300 ميجابايت لكل أرشيف) وارفعها واحدًا بعد الآخر؛ الملفات المرفوعة سابقًا تُتخطى تلقائيًا فلن يتكرر شيء.`
+        : `${error.message||"تعذرت مراجعة الأرشيف."} ${legalZipLimitsText(limits)}`;
+    const confirmWrap=panel.querySelector(".legal-zip-confirm");if(confirmWrap)confirmWrap.hidden=true;
+}
+
+function renderLegalZipPage(panel,data,input){
+    const status=panel.querySelector(".legal-zip-status");
+    if(status){
+        status.classList.remove("is-error");
+        const failed=(data.failures||[]).length;
+        status.textContent=`الأرشيف «${data.filename}» يحتوي ${data.total} مستندًا. تُعرض الآن ${data.files.length} مستندًا (صفحة ${data.page} من ${data.pages}). النص الكامل محفوظ في المنظومة، ويبقى كل سجل بانتظار مراجعة الأصل قبل الاعتماد.`+(failed?` تعذر استخراج نص ${failed} مستندًا وسيُسجل للمراجعة اليدوية.`:"");
+    }
+    const list=panel.querySelector(".legal-zip-list");
+    if(list){
+        list.innerHTML=data.files.map((f,index)=>`
+            <article class="legal-zip-item">
+                <div class="legal-zip-item-head">
+                    <strong>${data.start_index+index}. ${escapeHtml(f.name)}</strong>
+                    <span class="legal-zip-meta">${escapeHtml(f.type)} · ${Math.max(1,Math.round((f.size||0)/1024))} كيلوبايت · ${escapeHtml(f.folder||"جذر المكتبة")}</span>
+                </div>
+                <p class="legal-zip-excerpt">${escapeHtml(f.excerpt||"لا يوجد نص مستخرج من هذا المستند.")}</p>
+            </article>`).join("");
+    }
+    const pager=panel.querySelector(".legal-zip-pager");
+    if(pager){
+        pager.hidden=data.pages<=1;
+        pager.innerHTML=`<button type="button" data-page="${data.page-1}"${data.page<=1?" disabled":""}>السابق</button>
+            <span>صفحة ${data.page} من ${data.pages}</span>
+            <button type="button" data-page="${data.page+1}"${data.page>=data.pages?" disabled":""}>التالي</button>`;
+        pager.querySelectorAll("button[data-page]").forEach(button=>{
+            button.addEventListener("click",()=>void goLegalZipPage(panel,input,Number(button.dataset.page)));
+        });
+    }
+    const confirmWrap=panel.querySelector(".legal-zip-confirm");
+    if(confirmWrap){
+        confirmWrap.hidden=false;
+        const box=confirmWrap.querySelector("input");
+        const state=legalZipReviewState.get(input);
+        box.checked=Boolean(state?.confirmed);
+        box.onchange=()=>{const current=legalZipReviewState.get(input);if(current)current.confirmed=box.checked;};
+    }
+}
+
+async function goLegalZipPage(panel,input,page){
+    const state=legalZipReviewState.get(input);
+    if(!state)return;
+    const status=panel.querySelector(".legal-zip-status");
+    if(status)status.textContent="جارٍ تحميل صفحة أخرى من قائمة المستندات…";
+    try{
+        const res=await fetch(`/api/document-review/zip-review/${state.token}?page=${page}`);
+        const data=await res.json().catch(()=>({}));
+        if(!res.ok)throw new Error(data.detail||"تعذر تحميل صفحة المراجعة.");
+        state.page=data.page;state.pages=data.pages;
+        renderLegalZipPage(panel,data,input);
+    }catch(error){
+        await showLegalZipFailure(panel,status,error);
+    }
+}
+
+function legalZipSession(input){
+    const file=input?.files?.[0];
+    const state=legalZipReviewState.get(input);
+    if(!file||!state||state.signature!==depositFileSignature(file))return null;
+    return state;
+}
+
 function bindDepositFileReview(inputId,key,slotId){
     const input=document.getElementById(inputId),slot=document.getElementById(slotId);
     if(!input)return;
@@ -297,7 +417,7 @@ function bindDepositFileReview(inputId,key,slotId){
             void startPdfReview(file,slot);
         }else if(/\.zip$/i.test(file.name)){
             resetPdfReview("ملف ZIP سيُراجع مستندًا مستندًا قبل الإيداع.");
-            void loadZipDepositPreview(file,key,slot);
+            if(key==="legal"){void loadLegalZipReview(file,slot);}else{void loadZipDepositPreview(file,key,slot);}
         }else{
             resetPdfReview("معاينة صفحة PDF لا تنطبق على هذا الملف.");
             if(/\.docx$/i.test(file.name))void loadWordDepositPreview(file,key);

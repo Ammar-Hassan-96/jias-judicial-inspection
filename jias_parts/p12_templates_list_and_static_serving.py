@@ -27,9 +27,25 @@ async def list_guideline_templates():
 # ================= تقديم الواجهة (ملفات مسموحة فقط) =================
 # لا نفتح مجلد المشروع بالكامل: قاعدة البيانات وكود السيرفر يجب ألا يكونا قابلين للتحميل من المتصفح.
 # Never expose arbitrary local files (including photos/documents) through a catch-all route.
-ALLOWED_STATIC_NAMES = {"index.html", "style.css", "icon-192.png", "icon-512.png", "manifest.webmanifest", "sw.js",
-                       "js/toast.js", "js/categories.js", "js/a11y.js", "js/lan-pairing.js", "js/model-controls.js", "js/shared.js"} | {f"js/parts/{n}.js" for n in (
-    "s01_vault_health_and_core", "s02_inspections_analysis", "s03_monthly_stats", "s04_promotion_reports", "s05_correspondence", "s06_search_and_saved_work", "s07_legal_and_templates_overview", "s08_legal_library_database", "s09_templates_library")}
+# قائمة الملفات الساكنة تُبنى من المجلد نفسه، لا تُكتب باليد: أي ملف واجهة جديد يُخدَم تلقائيًا
+# بمجرد وجوده في js/ أو js/parts/، فلا يمكن أن يُنسى ملف جديد ويظهر البرنامج ناقصًا.
+_STATIC_ROOT_FILES = {"index.html", "style.css", "icon-192.png", "icon-512.png",
+                      "manifest.webmanifest", "sw.js"}
+_STATIC_JS_DIRS = ("js", "js/parts")
+_STATIC_EXTS = (".js", ".css")
+
+def _build_allowed_static_names() -> set:
+    names = set(_STATIC_ROOT_FILES)
+    for folder in _STATIC_JS_DIRS:
+        base = os.path.join(BASE_DIR, *folder.split("/"))
+        if not os.path.isdir(base):
+            continue
+        for entry in sorted(os.listdir(base)):
+            if entry.lower().endswith(_STATIC_EXTS) and os.path.isfile(os.path.join(base, entry)):
+                names.add(f"{folder}/{entry}")
+    return names
+
+ALLOWED_STATIC_NAMES = _build_allowed_static_names()
 
 @app.get("/")
 def serve_index():

@@ -86,6 +86,58 @@ def _library_top_folder(folder_path: str) -> str:
     return (folder_path or "").split("/")[0].strip()
 
 
+def _insert_library_entry(conn, folder: str, filename: str, text: str, payload: bytes, duplicates: list) -> bool:
+    """يسجل مستندًا واحدًا: بصمة التكرار أولًا، ثم الكود، ثم النص وفهرسه. يرجع True لو أُضيف."""
+    digest = hashlib.sha256(payload).hexdigest()
+    already = conn.execute(
+        "SELECT r.id, r.title, COALESCE(r.folder_path,''), COALESCE(r.doc_code,'') "
+        "FROM reference_sources s JOIN reference_docs r ON r.id = s.reference_id "
+        "WHERE s.sha256=? ORDER BY r.id LIMIT 1", (digest,)).fetchone()
+    if already:
+        duplicates.append({"filename": filename, "existing_id": already[0],
+                           "existing_title": already[1], "existing_folder": already[2],
+                           "existing_code": already[3]})
+        return False
+    title = _library_title(filename)
+    code = _next_doc_code(conn)
+    cursor = conn.execute(
+        "INSERT INTO reference_docs (doc_type, sub_category, title, content, folder_path, doc_code, search_blob) "
+        "VALUES ('مرجع قانوني مودع للمراجعة', ?, ?, ?, ?, ?, ?)",
+        (_library_top_folder(folder), title, str(text or ""), folder, code,
+         _library_search_blob(code, title, folder, str(text or ""))))
+    _insert_reference_sources(conn, cursor.lastrowid, [{
+        "filename": filename, "file_bytes": payload, "folder_path": folder}])
+    store_reference_units(conn, cursor.lastrowid, str(text or ""))
+    return True
+
+
+def _library_deposit_summary(saved: int, skipped: int, folder_count: int, duplicates: list, failures: list) -> dict:
+    """رسالة واحدة موحّدة لنتيجة الإيداع، سواء جاء الملف مرفوعًا أو من جلسة مراجعة محفوظة."""
+    if saved:
+        message = (f"تم رفع {_ar_items(saved, 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} "
+                   f"داخل {_ar_items(folder_count, 'فولدر واحد', 'فولدرين', 'فولدرات', 'فولدرًا')} "
+                   "إلى المكتبة كما هي في الأرشيف. الملفات بانتظار المراجعة والاعتماد البشري، ولم تُعتمد قانونيًا تلقائيًا.")
+    else:
+        message = "لم يُرفع أي ملف جديد: كل الملفات موجودة بالفعل في المكتبة."
+    if skipped and duplicates:
+        first = duplicates[0]
+        if skipped == 1:
+            counted = "ملف واحد مكرر"
+        elif skipped == 2:
+            counted = "ملفين مكررين"
+        elif skipped <= 10:
+            counted = f"{skipped} ملفات مكررة"
+        else:
+            counted = f"{skipped} ملفًا مكررًا"
+        message += (f" وتُخطّي {counted}: موجود بالفعل في المكتبة بالكود "
+                    f"{first['existing_code'] or '—'} ({first['existing_title']}).")
+    if failures:
+        message += f" تعذر استخراج {len(failures)} ملف؛ راجع تفاصيل الملفات الفاشلة."
+    return {"status": "success", "message": message,
+            "saved_count": saved, "skipped_count": skipped, "folder_count": folder_count,
+            "duplicates": duplicates[:20], "failed_count": len(failures), "failures": failures[:20]}
+
+
 @app.post("/api/legal/deposit")
 async def deposit_legal_reference(
     file: UploadFile = File(None),
@@ -93,8 +145,12 @@ async def deposit_legal_reference(
     reviewed_zip_texts_json: str = Form(""),
     review_confirmed: bool = Form(False),
     pdf_review_session_id: str = Form(""),
+    zip_session_id: str = Form(""),
     request: Request = None
 ):
+    # الأرشيف الذي رُوجع مرة واحدة: يُودع من النسخة المحفوظة، بلا رفع ثانٍ
+    if zip_session_id.strip():
+        return await asyncio.to_thread(_deposit_staged_zip_session, zip_session_id.strip(), review_confirmed)
     if not file or not file.filename:
         raise HTTPException(status_code=422, detail="اختر ملف المكتبة أولاً (PDF أو Word أو ZIP أو صورة).")
 
@@ -144,29 +200,10 @@ async def deposit_legal_reference(
     conn = sqlite3.connect(DB_NAME)
     try:
         for folder, filename, text, payload in entries:
-            digest = hashlib.sha256(payload).hexdigest()
-            # فحص التكرار على مستوى المستند: نفس الملف (بصمة SHA-256) لا يدخل مرتين
-            already = conn.execute(
-                "SELECT r.id, r.title, COALESCE(r.folder_path,''), COALESCE(r.doc_code,'') "
-                "FROM reference_sources s JOIN reference_docs r ON r.id = s.reference_id "
-                "WHERE s.sha256=? ORDER BY r.id LIMIT 1", (digest,)).fetchone()
-            if already:
+            if _insert_library_entry(conn, folder, filename, text, payload, duplicates):
+                saved += 1
+            else:
                 skipped += 1
-                duplicates.append({"filename": filename, "existing_id": already[0],
-                                   "existing_title": already[1], "existing_folder": already[2],
-                                   "existing_code": already[3]})
-                continue
-            title = _library_title(filename)
-            code = _next_doc_code(conn)
-            cursor = conn.execute(
-                "INSERT INTO reference_docs (doc_type, sub_category, title, content, folder_path, doc_code, search_blob) "
-                "VALUES ('مرجع قانوني مودع للمراجعة', ?, ?, ?, ?, ?, ?)",
-                (_library_top_folder(folder), title, str(text or ""), folder, code,
-                 _library_search_blob(code, title, folder, str(text or ""))))
-            _insert_reference_sources(conn, cursor.lastrowid, [{
-                "filename": filename, "file_bytes": payload, "folder_path": folder}])
-            store_reference_units(conn, cursor.lastrowid, str(text or ""))
-            saved += 1
         conn.commit()
     except Exception:
         conn.rollback()
@@ -175,26 +212,4 @@ async def deposit_legal_reference(
         conn.close()
 
     folder_count = len({entry[0] for entry in entries})
-    if saved:
-        message = (f"تم رفع {_ar_items(saved, 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} "
-                   f"داخل {_ar_items(folder_count, 'فولدر واحد', 'فولدرين', 'فولدرات', 'فولدرًا')} "
-                   "إلى المكتبة كما هي في الأرشيف. الملفات بانتظار المراجعة والاعتماد البشري، ولم تُعتمد قانونيًا تلقائيًا.")
-    else:
-        message = "لم يُرفع أي ملف جديد: كل الملفات موجودة بالفعل في المكتبة."
-    if skipped:
-        first = duplicates[0]
-        if skipped == 1:
-            counted = "ملف واحد مكرر"
-        elif skipped == 2:
-            counted = "ملفين مكررين"
-        elif skipped <= 10:
-            counted = f"{skipped} ملفات مكررة"
-        else:
-            counted = f"{skipped} ملفًا مكررًا"
-        message += (f" وتُخطّي {counted}: موجود بالفعل في المكتبة بالكود "
-                    f"{first['existing_code'] or '—'} ({first['existing_title']}).")
-    if failures:
-        message += f" تعذر استخراج {len(failures)} ملف؛ راجع تفاصيل الملفات الفاشلة."
-    return {"status": "success", "message": message,
-            "saved_count": saved, "skipped_count": skipped, "folder_count": folder_count,
-            "duplicates": duplicates[:20], "failed_count": len(failures), "failures": failures[:20]}
+    return _library_deposit_summary(saved, skipped, folder_count, duplicates, failures)
