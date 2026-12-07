@@ -220,7 +220,14 @@ def extract_text_from_upload(file_bytes: bytes, filename: str) -> str:
             return extract_text_from_pdf_checked(file_bytes)[0]
         elif ext in (".xlsx", ".xlsm", ".pptx"):
             import office_text
-            return office_text.office_text(file_bytes, filename)
+            import xml.etree.ElementTree as _ET
+            try:
+                return office_text.office_text(file_bytes, filename)
+            except (zipfile.BadZipFile, _ET.ParseError) as exc:
+                kind = "PowerPoint" if ext == ".pptx" else "Excel"
+                raise HTTPException(status_code=422, detail=(
+                    f"تعذّر فتح ملف {kind} ({os.path.basename(filename)}): الملف تالف أو غير مكتمل. "
+                    "افتحه في برنامجه واحفظه من جديد ثم أعد الرفع.")) from exc
         elif ext == ".docx":
             # المستند كامل من XML: يشمل ما لا تعرضه d.paragraphs (جداول، صناديق نص، رؤوس وتذييلات)
             try:

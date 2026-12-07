@@ -410,7 +410,15 @@ def extract_text_with_ocr(file_bytes: bytes, filename: str, *, inspection_case: 
     # Excel وPowerPoint: تُقرأ بنية الورقة والشريحة من XML بالمعيار وحده، بلا حزم إضافية
     if ext in OFFICE_TABLE_EXTS:
         import office_text
-        return office_text.office_text(file_bytes, filename)
+        import xml.etree.ElementTree as _ET
+        try:
+            return office_text.office_text(file_bytes, filename)
+        except (zipfile.BadZipFile, _ET.ParseError) as exc:
+            # الرسالة العامة تقول «ZIP» لأن المستودع مضغوط، وهي مربكة لمن رفع xlsx.
+            kind = "PowerPoint" if ext == ".pptx" else "Excel"
+            raise HTTPException(status_code=422, detail=(
+                f"تعذّر فتح ملف {kind} ({os.path.basename(filename)}): الملف تالف أو غير مكتمل. "
+                "افتحه في برنامجه واحفظه من جديد ثم أعد الرفع.")) from exc
 
     # صور: OCR مباشر (وأي مشكلة في الإعداد تظهر للمستخدم برسالة واضحة)
     if ext in (".png", ".jpg", ".jpeg"):

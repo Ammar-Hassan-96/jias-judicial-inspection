@@ -250,7 +250,7 @@
                 </div>
 
                 <div class="upload-box" id="insp-drop-zone">
-                    <input type="file" id="insp-file-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" hidden>
+                    <input type="file" id="insp-file-input" accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.png,.jpg,.jpeg" hidden>
                     <p>📄 اسحب ملف الشكوى أو القضية المنتهية هنا (PDF / DOCX) أو <button type="button" id="browse-insp-file" class="link-btn">اختر ملفاً من جهازك</button></p>
                     <span id="selected-file-name" class="file-badge">لم يتم اختيار ملف بعد</span>
                 </div>
@@ -514,7 +514,7 @@
             <div id="stat-pane-deposit" class="tab-pane active-pane">
                 <div class="upload-box" id="stat-drop-zone">
                     <div id="stats-notices" class="inspection-notices"></div>
-                    <input type="file" id="stat-file-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" hidden>
+                    <input type="file" id="stat-file-input" accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.png,.jpg,.jpeg" hidden>
                     <p>📊 اسحب ملف البيان الإحصائي الشهري هنا (PDF ممسوح ضوئياً OCR / Word / صورة) أو 
                         <button type="button" id="browse-stat-file" class="link-btn">اختر ملفاً من جهازك</button>
                     </p>
@@ -700,7 +700,7 @@
                         <div id="promo-step-2" class="promo-step-pane" style="display: none;">
                             <h3 class="promo-section-heading">2. إيداع الكشوف الواردة من النيابة وتفريغها (حتى 15 كشفاً)</h3>
                             <div class="upload-box">
-                                <input type="file" id="promo-sheets-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" multiple hidden>
+                                <input type="file" id="promo-sheets-input" accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.png,.jpg,.jpeg" multiple hidden>
                                 <p>📑 اسحب كشوف الترقية الواردة من النيابة هنا (يقبل أي عدد فعلي حتى 15 كشفاً) أو 
                                     <button type="button" id="btn-browse-promo-sheets" class="link-btn">اختر الكشوف من جهازك</button>
                                 </p>
@@ -748,7 +748,7 @@
                             </div>
 
                             <div class="upload-box">
-                                <input type="file" id="promo-cases-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" multiple hidden>
+                                <input type="file" id="promo-cases-input" accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.png,.jpg,.jpeg" multiple hidden>
                                 <p>⚖️ أودع ملفات القضايا المنتهية المنسوبة للعضو خلال فترة الفحص أو 
                                     <button type="button" id="btn-browse-promo-cases" class="link-btn">اختر ملفات القضايا (PDF / Word)</button>
                                 </p>
@@ -949,7 +949,7 @@
                             <div id="ltab-2" class="corr-letter-pane" style="display: none;">
                                 <h3 class="promo-section-heading">2. إيداع المستندات والمكاتبات المرتبطة وتفريغها</h3>
                                 <div class="upload-box">
-                                    <input type="file" id="ltr-files-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" multiple hidden>
+                                    <input type="file" id="ltr-files-input" accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.png,.jpg,.jpeg" multiple hidden>
                                     <p>📎 أودع المكاتبات الواردة والسابقة والقرارات ومحاضر التحقيق المؤيدة أو 
                                         <button type="button" id="btn-browse-ltr-files" class="link-btn">اختر المستندات من جهازك</button>
                                     </p>
@@ -1083,7 +1083,7 @@
                             <div id="rtab-2" class="corr-req-pane" style="display: none;">
                                 <h3 class="promo-section-heading">2. إيداع أصل الطلب أو صورته والمستندات المؤيدة</h3>
                                 <div class="upload-box">
-                                    <input type="file" id="req-files-input" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" multiple hidden>
+                                    <input type="file" id="req-files-input" accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.png,.jpg,.jpeg" multiple hidden>
                                     <p>📄 أودع ملف الطلب والمرفقات والقرارات والتقارير ذات الصلة أو 
                                         <button type="button" id="btn-browse-req-files" class="link-btn">اختر الملفات من جهازك</button>
                                     </p>
@@ -1341,7 +1341,7 @@
                 <p class="legal-upload-hint">اختر الملف (PDF / Word / ZIP / صورة). ملفات ZIP بتنزل بفولدراتها وأسماء ملفاتها كما هي داخل الأرشيف، والمعاينة بتظهر قبل الرفع.</p>
                 <div class="input-group">
                     <label>اختر الملف (PDF / Word / ZIP / صورة)</label>
-                    <input type="file" id="legal-file-input" accept=".pdf,.docx,.txt,.zip,.png,.jpg,.jpeg">
+                    <input type="file" id="legal-file-input" accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.zip,.png,.jpg,.jpeg">
                 </div>
                 <div id="legal-pdf-review-slot"></div>
                 <div id="legal-word-review-box" class="analysis-block warning-block" hidden style="margin:12px 0;">
@@ -1500,7 +1500,7 @@
                     </div>
                     <div class="input-group">
                         <label>ملف المضغوط ZIP أو المستند الاسترشادي *</label>
-                        <input type="file" id="tmpl-file-input" accept=".zip,.docx,.pdf">
+                        <input type="file" id="tmpl-file-input" accept=".zip,.docx,.pdf,.xlsx,.xlsm,.pptx">
                     </div>
                 </div>
                 <div class="input-group">
