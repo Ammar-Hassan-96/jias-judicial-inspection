@@ -60,6 +60,8 @@
     mk("label","الملف:",caseRow).setAttribute("for","jias-assistant-case");
     const caseSelect=mk("select","",caseRow,"jias-assistant-case");caseSelect.style.cssText="flex:1;min-width:0";
     const caseReload=mk("button","تحديث",caseRow,"jias-assistant-case-reload");caseReload.type="button";
+    const caseNote=mk("p","",box,"jias-assistant-case-note");caseNote.hidden=true;
+    caseNote.style.cssText="font-size:.8em;margin:2px 0 6px;color:#8a6d1a";
     const input=mk("input","",box,"jias-assistant-input");input.type="text";input.maxLength=1500;input.placeholder="اكتب سؤالًا أو أمرًا بالعربية";input.style.cssText="width:100%;box-sizing:border-box;margin:6px 0";
     const send=mk("button","إرسال",box,"jias-assistant-send");send.type="button";
     const out=mk("div","",box,"jias-assistant-output");out.setAttribute("aria-live","polite");
@@ -80,20 +82,25 @@
         const saved=localStorage.getItem(CASE_KEY)||window.__lastCaseRef||"";
         caseSelect.textContent="";
         const none=mk("option","بدون ملف محدد",caseSelect);none.value="";
+        const seen=new Set();
+        const addCase=(ref,title)=>{ref=(ref||"").trim();if(!ref||seen.has(ref))return;seen.add(ref);
+            const o=mk("option",[ref,title].filter(Boolean).join(" — "),caseSelect);o.value=ref;};
         try{
             const r=await fetch("/api/inspections/records");const d=await r.json();
-            (d.records||[]).forEach(rec=>{
-                const ref=(rec.reference_no||"").trim();
-                if(!ref)return;
-                const label=[ref,rec.title].filter(Boolean).join(" — ");
-                const o=mk("option",label,caseSelect);o.value=ref;
-            });
+            (d.records||[]).forEach(rec=>addCase(rec.reference_no,rec.title));
         }catch(e){/* القائمة اختيارية */}
+        // ملفات محفوظة في «ملفات العمل»: البحث فيها يعتمد على رقم الملف نفسه، لا على وجود فحص محفوظ.
+        try{
+            const r2=await fetch("/api/search?q=");const d2=await r2.json();
+            (d2.results||[]).slice(0,300).forEach(item=>addCase(item.reference_no,item.title));
+        }catch(e){/* اختياري */}
+        caseNote.hidden=seen.size>0;
+        caseNote.textContent=seen.size?"":"مفيش ملف محفوظ لسه. شغّل الفحص على الملف، وبعدين احفظ المسودة من شاشة الفحص، ويظهر الملف هنا. لحد ساعتها المساعد بيقرأ الملف المفتوح والمكتبة القانونية بس.";
         if(saved&&![...caseSelect.options].some(o=>o.value===saved)){
             const o=mk("option",saved+" (محفوظ)",caseSelect);o.value=saved;
         }
-        caseSelect.value=saved;
-        applyCase(saved);
+        if([...caseSelect.options].some(o=>o.value===saved))caseSelect.value=saved;else caseSelect.value="";
+        applyCase(caseSelect.value);
     }
 
     function applyCase(ref){
