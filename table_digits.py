@@ -296,7 +296,7 @@ def read_cell(gray, box, expected_count=None):
     return {"numbers": tp_nums or t_nums, "confident": False, "source": "unsure", "percent": pct, "formula": False}
 
 
-def _looks_numeric(gray, box, max_distance=0.30, min_px=12):
+def _looks_numeric(gray, box, max_distance=0.18, min_px=12):
     """هل شكل الحبر في الخلية شكل رقم؟ يُسأل القارئ الشكلي وحده، بلا قراءة.
 
     خلية بيضاء لا تُعلَّم، وخلية فيها كلام (رأس جدول مثلًا) لا تُعلَّم، وخلية فيها
@@ -312,14 +312,62 @@ def _looks_numeric(gray, box, max_distance=0.30, min_px=12):
     return bool(nums) and dist <= max_distance
 
 
+_FIG_RE = re.compile(r"^[\s\d٠-٩۰-۹٪%.,+\-/=]+$")
+
+
+def resolves_as_figure(text):
+    """هل القراءة الأولى خرجت رقمًا فعلًا؟ رقم واحد على الأقل وبلا حروف.
+
+    «آم» ليست رقمًا، و«1م» ليست رقمًا، و«105 5 0» رقم (خلية معادلة). الخلية التي
+    ليست رقمًا في عمود رقمي تُرسل لقارئ الأرقام، فإن لم يحسمها تُعلَّم ولا تُطبع.
+    """
+    t = (text or "").strip()
+    if not t or not re.search(r"[\d٠-٩۰-۹]", t):
+        return False
+    return bool(_FIG_RE.match(t))
+
+
+_OP_RE = re.compile(r"[+\-*/=×÷]")
+
+
+def _formula_like(text):
+    """خلية معادلة: عامل حسابي ورقمان على الأقل. هذه تُترك كما قرأها القارئ العام."""
+    t = (text or "").strip()
+    return bool(_OP_RE.search(t)) and len(numbers_in(t)) >= 2
+
+
+def _numeric_columns(gray, rows, xs, ys, min_votes=2):
+    """أي أعمدة الجدول رقمية؟ يُحكم من الخلايا الأخرى في العمود نفسه.
+
+    عمود معظم خلاياه أرقام هو عمود رقمي، وأي خلية فيه خرجت حروفًا هي فشل لا نص:
+    القراءة الأولى تُخرج «آم» مكان ٨٦٪، وبلا هذا الحكم تبقى «آم» في الجدول.
+    """
+    ncols = len(xs) - 1
+    votes = {}
+    for c in range(ncols):
+        gcol = ncols - 1 - c
+        count = 0
+        for r in range(1, len(rows)):
+            if r + 1 >= len(ys) or c >= len(rows[r]):
+                continue
+            text = (rows[r][c] or "").strip()
+            if re.search(r"[\d٠-٩۰-۹]", text) or re.search(r"[٪%]", text):
+                count += 1
+            elif _looks_numeric(gray, (xs[gcol], ys[r], xs[gcol + 1], ys[r + 1])):
+                count += 1
+        votes[c] = count >= min_votes
+    return votes
+
+
 def refine_table(gray, rows, xs, ys):
     """يعيد كتابة الخلايا الرقمية في جدول مُبنى: رقم محسوم يُكتب، وغير المحسوم يُعلَّم.
 
-    الخلية التي فيها كلام ليست خلية رقمية وتبقى كما هي. الخلية الفارغة أو التي فيها
-    رقم تُقرأ من جديد، لأن أسوأ حالات القراءة الأولى هي الخلية التي خرجت فارغة.
+    الخلية الرقمية هي: خلية في عمود رقمي، أو خلية فيها رقم، أو خلية فيها علامة نسبة،
+    أو خلية شكل حبرها شكل رقم. ما عدا ذلك نص ويبقى كما هو.
     """
     out = []
     ncols = len(xs) - 1
+    numeric_col = _numeric_columns(gray, rows, xs, ys)
     for r, row in enumerate(rows):
         new_row = []
         for c, cell in enumerate(row):
@@ -329,24 +377,27 @@ def refine_table(gray, rows, xs, ys):
             # صف الجدول يبدأ من العمود الأيمن لأن القراءة عربية، وشبكة الصورة تبدأ من
             # اليسار: بلا هذا الانعكاس تُقرأ خلية بحدود خلية أخرى
             gcol = ncols - 1 - c
+            box = (xs[gcol], ys[r], xs[gcol + 1], ys[r + 1])
             text = (cell or "").strip()
-            if re.search(r"[^\d٠-٩۰-۹٪%.,:/\-\s]", text):
-                new_row.append(cell)   # خلية فيها كلام: ليست خلية رقمية
+            has_digit = bool(re.search(r"[\d٠-٩۰-۹]", text))
+            has_percent = bool(re.search(r"[٪%]", text))
+            in_numeric_column = numeric_col.get(c, False) and r > 0
+            if _formula_like(text) and not has_percent:
+                new_row.append(cell)   # معادلة مقروءة، لا تُمرَّر على قارئ الأرقام
+                continue
+            if not (has_digit or has_percent or in_numeric_column or _looks_numeric(gray, box)):
+                new_row.append(cell)   # نص، أو خلية بيضاء
                 continue
             expected = len(numbers_in(text)) or None
-            res = read_cell(gray, (xs[gcol], ys[r], xs[gcol + 1], ys[r + 1]), expected_count=expected)
+            res = read_cell(gray, box, expected_count=expected)
             if res["numbers"] and res["confident"]:
                 joined = " ".join(res["numbers"])
                 if res["percent"]:
                     joined += "٪"
                 new_row.append(joined)
-            elif text and (res["numbers"] or res["formula"]):
-                base = " ".join(res["numbers"]) if res["numbers"] else text
+            elif res["numbers"] or res["formula"] or has_digit or has_percent or in_numeric_column:
+                base = " ".join(res["numbers"]) if res["numbers"] else ("" if not has_digit else text)
                 new_row.append((base + " " + MARK).strip())
-            elif not text and _looks_numeric(gray, (xs[gcol], ys[r], xs[gcol + 1], ys[r + 1])):
-                # خلية شكلها رقمي ولم تُقرأ: تُعلَّم، فالفراغ في جدول يبدو كأن لا رقم فيه.
-                # خلية رأس فيها كلام ليست رقمية ولا تُعلَّم.
-                new_row.append(MARK)
             else:
                 new_row.append(cell)
         out.append(new_row)

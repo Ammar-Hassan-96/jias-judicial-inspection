@@ -81,6 +81,47 @@ class RefineTableTest(unittest.TestCase):
             td.read_cell = original
         self.assertEqual(out[0][1], "45", "الرقم المحسوم يُوحَّد ويُكتب")
 
+    def test_a_word_in_a_numeric_column_is_a_failure_not_text(self):
+        """«آم» في عمود نسبة: العمود رقمي، فالخلية فشل وتذهب لقارئ الأرقام لا تُترك نصًا."""
+        seen = []
+        original = td.read_cell
+
+        def stub(gray, box, expected_count=None):
+            seen.append(box)
+            return {"numbers": ["86"], "confident": True, "source": "both", "percent": True, "formula": False}
+
+        td.read_cell = stub
+        try:
+            rows = [["الدائرة", "النسبة"], ["س", "٧٦٪"], ["آم", "ص"], ["ع", "٩٧٪"]]
+            out = td.refine_table(self.gray, rows, [0, 100, 200], [0, 100, 200, 300, 400])
+        finally:
+            td.read_cell = original
+        self.assertEqual(out[2][1], "86٪", "الخلية الحرفية في عمود رقمي تُقرأ رقمًا")
+        self.assertTrue(seen, "قارئ الأرقام هو من نودي عليه")
+
+    def test_a_percent_cell_goes_to_the_digit_reader_even_as_text(self):
+        """خلية فيها علامة نسبة تُقرأ رقمًا ولو خرجت القراءة الأولى حروفًا."""
+        original = td.read_cell
+        td.read_cell = lambda gray, box, expected_count=None: {
+            "numbers": ["52"], "confident": True, "source": "both", "percent": True, "formula": False}
+        try:
+            out = td.refine_table(self.gray, [["نص", "٪٥٢"]], [0, 100, 200], [0, 100])
+        finally:
+            td.read_cell = original
+        self.assertEqual(out[0][1], "52٪")
+
+    def test_a_formula_in_a_numeric_column_is_left_to_the_general_reader(self):
+        """خلية معادلة «105 = 5 + 100» قرأها القارئ العام؛ لا يُمرَّر عليها قارئ الأرقام."""
+        original = td.read_cell
+        td.read_cell = lambda gray, box, expected_count=None: {
+            "numbers": ["105"], "confident": True, "source": "both", "percent": False, "formula": True}
+        try:
+            rows = [["الدائرة", "المجموع"], ["س", "105 = 5 + 100"], ["ص", "٩٧"]]
+            out = td.refine_table(self.gray, rows, [0, 100, 200], [0, 100, 200, 300])
+        finally:
+            td.read_cell = original
+        self.assertEqual(out[1][1], "105 = 5 + 100")
+
 
 class TemplateFileTest(unittest.TestCase):
     def test_templates_load_for_both_scripts(self):
