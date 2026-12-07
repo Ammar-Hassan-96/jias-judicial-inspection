@@ -218,23 +218,47 @@ let legalRefsCache = [];
 let legalSelectedFolder = null;            // null = كل المكتبة
 const legalExpandedFolders = new Set();
 
+// فتح الفولدرات والفولدر المختار يفضلوا زي ما هو بعد إعادة تحميل الصفحة
+const LEGAL_TREE_KEY = "jias_legal_tree_v1";
+function saveLegalTreeState() {
+    try {
+        localStorage.setItem(LEGAL_TREE_KEY, JSON.stringify({
+            expanded: Array.from(legalExpandedFolders), folder: legalSelectedFolder || ""
+        }));
+    } catch (e) { /* التخزين المحلي اختياري */ }
+}
+function restoreLegalTreeState() {
+    try {
+        const raw = localStorage.getItem(LEGAL_TREE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw) || {};
+        (saved.expanded || []).forEach(path => legalExpandedFolders.add(String(path)));
+        if (saved.folder) legalSelectedFolder = String(saved.folder);
+    } catch (e) { /* تجاهل حالة قديمة تالفة */ }
+}
+restoreLegalTreeState();
+
 function legalFolderOf(ref) {
     return String((ref && ref.folder_path) || "").trim();
 }
 
 function buildLegalFolderTree(refs) {
-    const root = { name: "المكتبة القانونية", path: "", children: new Map(), count: 0 };
+    // first = ترتيب أول ظهور داخل الأرشيف (id تصاعدي = ترتيب الرفع)، فالشجرة تترتب زي الأرشيف لا أبجديًا
+    const root = { name: "المكتبة القانونية", path: "", children: new Map(), count: 0, first: Infinity };
     refs.forEach(ref => {
+        const order = Number(ref.id) || 0;
         root.count += 1;
+        if (order && order < root.first) root.first = order;
         const path = legalFolderOf(ref);
         if (!path) return;
         let node = root;
         let acc = "";
         path.split("/").map(part => part.trim()).filter(Boolean).forEach(part => {
             acc = acc ? `${acc}/${part}` : part;
-            if (!node.children.has(part)) node.children.set(part, { name: part, path: acc, children: new Map(), count: 0 });
+            if (!node.children.has(part)) node.children.set(part, { name: part, path: acc, children: new Map(), count: 0, first: order });
             node = node.children.get(part);
             node.count += 1;
+            if (order && (!node.first || order < node.first)) node.first = order;
         });
     });
     return root;
@@ -249,7 +273,7 @@ function renderLegalTree() {
         📚 المكتبة القانونية <span class="legal-tree-count">${root.count}</span></button>`);
     const walk = (node, depth) => {
         Array.from(node.children.values())
-            .sort((a, b) => a.name.localeCompare(b.name, "ar"))
+            .sort((a, b) => (a.first || 0) - (b.first || 0) || a.name.localeCompare(b.name, "ar"))
             .forEach(child => {
                 const hasChildren = child.children.size > 0;
                 const expanded = legalExpandedFolders.has(child.path)
@@ -269,6 +293,7 @@ function renderLegalTree() {
 function selectLegalFolder(path) {
     legalSelectedFolder = path ? path : null;
     if (path) legalExpandedFolders.add(path);
+    saveLegalTreeState();
     renderLegalTree();
     renderLegalFiles();
 }
@@ -278,6 +303,7 @@ document.getElementById("legal-tree")?.addEventListener("click", (event) => {
     if (toggle) {
         const path = toggle.getAttribute("data-tree-toggle");
         if (legalExpandedFolders.has(path)) legalExpandedFolders.delete(path); else legalExpandedFolders.add(path);
+        saveLegalTreeState();
         renderLegalTree();
         return;
     }
@@ -391,7 +417,12 @@ function renderLegalFiles() {
         }
         if (reviewState) refs = refs.filter(ref => referenceReviewState(ref) === reviewState);
     }
-    refs.sort((a, b) => legalFolderOf(a).localeCompare(legalFolderOf(b), "ar") || String(a.title).localeCompare(String(b.title), "ar"));
+    // ترتيب الأرشيف: الـid تصاعدي هو ترتيب الرفع داخل الـZIP. البحث في النص الكامل يفضل بترتيب صلته.
+    if (!useFullText && !lowered) {
+        refs.sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
+    }
+    const viewKey = `${legalSelectedFolder || ""}|${query}|${reviewState}`;
+    if (viewKey !== legalLastViewKey) { legalLastViewKey = viewKey; legalShownCount = LEGAL_FILE_PAGE; }
 
     updateReviewSummary("legal-review-summary", useFullText ? refs : legalRefsCache, refs.length);
     const pathBar = document.getElementById("legal-folder-path-bar");
@@ -403,14 +434,28 @@ function renderLegalFiles() {
             : "لا توجد ملفات مطابقة في هذا الفولدر."}</div>`;
         return;
     }
-    container.innerHTML = refs.map(legalRefCard).join("");
+    // تحميل تدريجي: نرسم دفعة أولى فقط، والباقي بزرار — تفضل سريعة لو الفولدر فيه ألف مرجع
+    const visible = refs.slice(0, legalShownCount);
+    container.innerHTML = visible.map(legalRefCard).join("")
+        + (refs.length > visible.length
+            ? `<div class="legal-load-more-wrap"><button type="button" class="legal-load-more" onclick="legalShowMoreFiles()">عرض المزيد (${refs.length - visible.length} متبقي)</button></div>`
+            : "");
 }
+
+const LEGAL_FILE_PAGE = 60;
+let legalShownCount = LEGAL_FILE_PAGE;
+let legalLastViewKey = "";
+window.legalShowMoreFiles = function () {
+    legalShownCount += LEGAL_FILE_PAGE;
+    renderLegalFiles();
+};
 
 async function loadLegalReferencesList() {
     try {
         const res = await fetch("/api/references/list");
         const data = await res.json();
         legalRefsCache = (data.references || []).filter(r => !isTemplateDoc(r));
+        saveLegalTreeState();
         if (legalSelectedFolder && !legalRefsCache.some(r => legalFolderOf(r).startsWith(legalSelectedFolder))) {
             legalSelectedFolder = null;   // الفولدر اختفى بعد الحذف أو التعديل
         }
