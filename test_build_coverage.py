@@ -32,6 +32,24 @@ class BuildCoverage(unittest.TestCase):
         self.assertNotIn('p16_library_index', SPEC)
         self.assertNotIn('p17_zip_staging', SPEC)
 
+    def test_voice_demo_runs_beside_the_one_file_build(self):
+        """سكربت التجربة يعمل بنقرة مزدوجة في النسخة الواحدة أيضًا.
+
+        الملف الواحد لا يحمل Python ولا سكربتات .py بجواره، فسكربت يستدعي
+        «python verify_voice_and_assistant.py» لا يعمل عند العميل. السكربت يجرّب
+        JIAS.exe --voice-check أولًا، وهذا الاختبار يثبّت الطريقين.
+        """
+        demo = root / 'تجربة_الصوت_والمساعد.cmd'
+        self.assertTrue(demo.is_file(), demo)
+        raw = demo.read_bytes()
+        self.assertIn(b'\r\n', raw)                       # أسطر Windows مثل بقية ملفات cmd
+        text = raw.decode('utf-8')
+        self.assertIn('JIAS.exe" --voice-check', text)
+        self.assertIn('verify_voice_and_assistant.py', text)
+        entry = (root / 'jias_exe_entry.py').read_text(encoding='utf-8')
+        self.assertIn('"--voice-check" in sys.argv', entry)
+        self.assertIn('verify_voice_and_assistant', entry)
+
     def test_every_root_json_is_bundled(self):
         """قوالب JSON في الجذر تُجمع بالـglob: قالب جديد لا يُنسى في النسخة الواحدة.
 

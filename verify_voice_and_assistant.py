@@ -26,7 +26,8 @@ import time
 import urllib.error
 import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = (os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False)
+        else os.path.dirname(os.path.abspath(__file__)))
 DEMO_PASS = "Demo12345!"          # خزنة تجريبية مؤقتة تُحذف مع المجلد المؤقت
 IDLE_SECONDS = 125               # أكثر من VOICE_IDLE_UNLOAD_SECONDS (120) بقليل
 

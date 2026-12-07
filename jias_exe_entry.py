@@ -72,6 +72,11 @@ def main() -> None:
     base = _base_dir()
     _prepare_tesseract(base)
     _prepare_ollama(base)
+    # تجربة الصوت والمساعد من داخل الملف الواحد: لا Python بجوار الملف، فالفحص
+    # الذي يعتمد على تشغيل سكربت Python لا يعمل عند العميل. نفس الفحص هنا.
+    if "--voice-check" in sys.argv[1:]:
+        import verify_voice_and_assistant
+        sys.exit(verify_voice_and_assistant.main())
     import start_local
     start_local.main()
 
