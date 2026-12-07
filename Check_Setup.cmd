@@ -79,21 +79,33 @@ echo.
 
 echo [4] الذكاء الاصطناعي المحلي
 set "OLLAMA_EXE="
-where ollama >nul 2>nul && set "OLLAMA_EXE=ollama"
+if exist "%~dp0offline_ai\ollama\ollama.exe" (
+  set "OLLAMA_EXE=%~dp0offline_ai\ollama\ollama.exe"
+  set "OLLAMA_MODELS=%~dp0offline_ai\ollama\models"
+  echo     الحزمة المرفقة موجودة: offline_ai
+)
+if not defined OLLAMA_EXE if exist "%~dp0ollama\ollama.exe" (
+  set "OLLAMA_EXE=%~dp0ollama\ollama.exe"
+  set "OLLAMA_MODELS=%~dp0ollama\models"
+  echo     الحزمة المرفقة موجودة: ollama
+)
+if not defined OLLAMA_EXE (
+  where ollama >nul 2>nul && set "OLLAMA_EXE=ollama"
+)
 if not defined OLLAMA_EXE if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" set "OLLAMA_EXE=%LOCALAPPDATA%\Programs\Ollama\ollama.exe"
 if defined OLLAMA_EXE (
   echo     البرنامج موجود.
   set "OLLAMAOK=1"
   "!OLLAMA_EXE!" list 2>nul | findstr /i /c:"qwen2.5:3b" >nul
   if errorlevel 1 (
-    echo     النموذج غير منزّل. شغّل الاختيار 3 من صفحة البداية.
+    echo     النموذج غير منزّل. شغّل الاختيار 3 من صفحة البداية (أو 8 لو عندك الحزمة offline_ai).
     set "MISSING=!MISSING! نموذج-الذكاء"
   ) else (
     echo     النموذج منزّل وجاهز.
     set "MODELOK=1"
   )
 ) else (
-  echo     غير مثبت. شغّل الاختيار 3 من صفحة البداية وهو ينزّله ويضبطه.
+  echo     غير مثبت. شغّل الاختيار 3 من صفحة البداية (أو 8 لو عندك الحزمة offline_ai) وهو ينزّله ويضبطه.
   set "MISSING=!MISSING! ذكاء-اصطناعي"
 )
 echo.

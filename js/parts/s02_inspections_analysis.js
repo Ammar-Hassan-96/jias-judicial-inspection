@@ -108,6 +108,7 @@ async function openInspectionRecord(id) {
         window.__lastInspection = result;
         if (data.reference_no) {
             window.__lastCaseRef = data.reference_no;
+            try { localStorage.setItem("jias_assistant_case", data.reference_no); } catch (e) {}
             const refEl = document.getElementById("insp-ref-no"); if (refEl) refEl.value = data.reference_no;
         }
         const titleEl = document.getElementById("insp-title"); if (titleEl) titleEl.value = data.title || "";
@@ -966,7 +967,7 @@ if (runAnalysisBtn) {
             showTabBanner("draft-empty-banner", false);
             const blockerEl = document.getElementById("inspection-run-blocker");
             if (blockerEl) blockerEl.hidden = true;
-            if(data.reference_no)window.__lastCaseRef=data.reference_no;
+            if(data.reference_no){window.__lastCaseRef=data.reference_no;try{localStorage.setItem("jias_assistant_case",data.reference_no);}catch(e){}}
             renderInspectionLedger(data);
             bar.value=bar.max;label.textContent=data.draft_ready?"انتهت المعالجة؛ المسودة للمراجعة":"انتهت المعالجة مع نواقص؛ راجع البيان الفني";
             document.getElementById("save-insp-memo-btn").disabled=!data.draft_ready;

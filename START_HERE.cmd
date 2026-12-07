@@ -18,6 +18,7 @@ echo  4  فحص التجهيز على هذا الجهاز
 echo  5  نسخة احتياطية للخزنة
 echo  6  تثبيت متطلبات التشغيل (مرة واحدة، يحتاج إنترنت)
 echo  7  تشغيل مع فتح البرنامج على الهاتف أو التابلت (نفس شبكة الواي فاي)
+echo  8  تشغيل الذكاء الاصطناعي المحلي من الحزمة المرفقة (بلا إنترنت)
 echo  0  خروج
 echo.
 set "CHOICE="
@@ -30,6 +31,7 @@ if "%CHOICE%"=="4" goto check
 if "%CHOICE%"=="5" goto backup
 if "%CHOICE%"=="6" goto reqs
 if "%CHOICE%"=="7" goto wifi
+if "%CHOICE%"=="8" goto aioffline
 if "%CHOICE%"=="0" goto end
 echo اختيار غير معروف. اكتب رقمًا من القائمة.
 timeout /t 2 >nul
@@ -46,6 +48,10 @@ goto menu
 
 :ai
 call "%~dp0Setup_AI_Ollama.cmd"
+goto menu
+
+:aioffline
+call "%~dp0Setup_AI_Offline.cmd"
 goto menu
 
 :check

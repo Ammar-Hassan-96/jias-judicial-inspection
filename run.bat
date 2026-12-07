@@ -14,10 +14,16 @@ rem Do NOT force OLLAMA_MODEL here: the app picks the model itself (readiness pa
 rem A model forced here would win at every start, block the automatic button, and undo any in-app pick.
 if not defined OLLAMA_NUM_CTX set "OLLAMA_NUM_CTX=8192"
 if not defined JIAS_DATA_DIR if exist "D:\" set "JIAS_DATA_DIR=D:\JIAS\vault"
-if exist "%~dp0ollama\ollama.exe" (
-  set "OLLAMA_MODELS=%~dp0ollama\models"
+rem المحرك المحلي: يُفضّل الحزمة المرفقة (offline_ai) لأنها تعمل بلا إنترنت، ثم فولدر ollama القديم، ثم المثبت على الجهاز.
+if exist "%~dp0offline_ai\ollama\ollama.exe" (
+  set "JIAS_OLLAMA=%~dp0offline_ai\ollama"
+) else if exist "%~dp0ollama\ollama.exe" (
+  set "JIAS_OLLAMA=%~dp0ollama"
+)
+if defined JIAS_OLLAMA (
+  set "OLLAMA_MODELS=%JIAS_OLLAMA%\models"
   set "OLLAMA_HOST=127.0.0.1:11434"
-  set "PATH=%~dp0ollama;%PATH%"
+  set "PATH=%JIAS_OLLAMA%;%PATH%"
 )
 if exist "%~dp0Tesseract-OCR\tesseract.exe" (
   set "TESSERACT_CMD=%~sdp0Tesseract-OCR\tesseract.exe"
@@ -26,8 +32,8 @@ if exist "%~dp0Tesseract-OCR\tesseract.exe" (
 )
 where curl.exe >nul 2>nul && curl.exe --silent --max-time 1 http://127.0.0.1:11434/api/tags >nul 2>nul
 if errorlevel 1 (
-  if exist "%~dp0ollama\ollama.exe" (
-    start "" /B "%~dp0ollama\ollama.exe" serve
+  if defined JIAS_OLLAMA (
+    start "" /B "%JIAS_OLLAMA%\ollama.exe" serve
   ) else (
     where ollama >nul 2>nul && start "" /B ollama serve
   )

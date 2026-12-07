@@ -185,17 +185,85 @@ def _safe(fn):
     try: fn()
     except Exception: pass
 
+# ---- حالة المحرك المحلي الحقيقية (يعمل؟ النموذج متسطب؟) بدل افتراض أنه جاهز ----
+_AI_BUNDLE_DIRS = (os.path.join(BASE_DIR, "ollama"), os.path.join(BASE_DIR, "offline_ai", "ollama"))
+
+
+def ai_bundle_present() -> bool:
+    """هل ملفات المحرك المحلي نفسها موجودة مع البرنامج (نسخة تعمل بلا إنترنت)؟"""
+    return any(os.path.isfile(os.path.join(folder, "ollama.exe")) for folder in _AI_BUNDLE_DIRS)
+
+
+def _model_matches(installed, wanted) -> bool:
+    want = str(wanted or "").strip()
+    if not want:
+        return False
+    for name in installed or []:
+        if name == want or name.startswith(want + ":") or want.startswith(name + ":"):
+            return True
+    return False
+
+
+async def local_ai_state() -> dict:
+    """حالة المحرك المحلي الآن، بلا أي إرسال لنص المستخدم: فحص قائمة النماذج فقط."""
+    base = OLLAMA_CHAT_URL.rsplit("/api/", 1)[0]
+    state = {"online": False, "installed": [], "model": OLLAMA_MODEL, "model_installed": False,
+             "bundle_present": ai_bundle_present(), "error": ""}
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(3.0, connect=1.5)) as client:
+            response = await client.get(base + "/api/tags")
+        if response.status_code == 200:
+            state["online"] = True
+            state["installed"] = [item.get("name", "") for item in response.json().get("models", [])
+                                  if isinstance(item, dict)]
+        else:
+            state["error"] = f"HTTP {response.status_code}"
+    except Exception as exc:
+        state["error"] = type(exc).__name__
+    state["model_installed"] = _model_matches(state["installed"], state["model"])
+    return state
+
+
+def ai_state_note(state: dict, *, busy: bool = False, timeout: bool = False, error: str = "") -> str:
+    """رسالة عربية واحدة تقول الحالة الحقيقية وما يفعله المستخدم، بدل «لم يعمل النموذج المحلي»."""
+    if not state.get("online"):
+        if state.get("bundle_present"):
+            return ("المحرك المحلي موجود مع البرنامج لكنه غير مفتوح الآن. اقفل البرنامج وافتحه مرة أخرى من run.bat، "
+                    "وإن تكرر شغّل Setup_AI_Offline مرة واحدة.")
+        return ("لا يوجد محرك ذكاء محلي على هذا الجهاز، فالبرنامج يبحث ويعرض المقاطع فقط ولا يكتب جوابًا. "
+                "انقل فولدر offline_ai إلى جوار البرنامج ثم شغّل Setup_AI_Offline مرة واحدة.")
+    if not state.get("model_installed"):
+        return (f"المحرك يعمل لكن النموذج ({state.get('model')}) غير مسطّب عليه. "
+                "شغّل Setup_AI_Offline مرة واحدة وسيُسطَّب من الملفات المرفقة بلا إنترنت.")
+    if busy:
+        return "المحرك مشغول بطلب آخر الآن. انتظر قليلًا ثم أعد السؤال."
+    if timeout:
+        return ("المحرك استغرق وقتًا أطول من المسموح ولم يُرجع جوابًا. أعد المحاولة، "
+                "وإن كان الجهاز بطيئًا فأغلق البرامج الأخرى.")
+    if error:
+        return ("المحرك رجع خطأ ولم يُكمل الجواب. اقفل البرنامج وافتحه مرة أخرى، "
+                "وإن تكرر أرسل ملف jias-errors.log من فولدر الخزنة للدعم.")
+    return ""
+
+
 @app.get("/api/model/status")
-def model_status():
+async def model_status():
     ram, gpu = check_device.ram_gb(), check_device.gpu_info()
+    ai = await local_ai_state()
+    # reason_ar يظل سبب اختيار النموذج؛ engine_note يقول الحقيقة عن المحرك نفسه.
+    reason = (MODEL_STATE or {}).get("reason_ar", "")
+    if not reason:
+        reason = "لم يُجرَ الفحص التلقائي بعد؛ النموذج الافتراضي qwen2.5:3b."
     return {"model": OLLAMA_MODEL, "mode": (MODEL_STATE or {}).get("mode", "default"),
-            "reason_ar": (MODEL_STATE or {}).get("reason_ar", "لم يُجرَ الفحص التلقائي بعد؛ النموذج الافتراضي qwen2.5:3b."),
+            "reason_ar": reason, "engine_note": ai_state_note(ai),
+            "ollama_online": ai["online"], "model_installed": ai["model_installed"],
+            "ai_bundle_present": ai["bundle_present"], "installed_models": ai["installed"],
             "tried": (MODEL_STATE or {}).get("tried", []), "notes": (MODEL_STATE or {}).get("notes", []),
             "ram_gb": round(ram, 1), "gpu": gpu or None, "busy": _model_busy["running"],
             "recommended": check_device.recommend(ram, gpu)["recommended_model"]}
 
 @app.post("/api/model/auto")
-def model_auto(request: Request):
+async def model_auto(request: Request):
     _local_only(request)
     if _env_model:
         raise HTTPException(409, "النموذج محدد من إعداد التشغيل (OLLAMA_MODEL). أزل الإعداد ليعمل الاختيار التلقائي.")
@@ -203,10 +271,10 @@ def model_auto(request: Request):
         _run_auto_select()
     except Exception:
         raise HTTPException(503, "تعذر الفحص: تأكد أن Ollama يعمل على هذا الجهاز وأن النموذج مثبّت.")
-    return model_status()
+    return await model_status()
 
 @app.post("/api/model/override")
-def model_override(request: Request, payload: dict):
+async def model_override(request: Request, payload: dict):
     global OLLAMA_MODEL, MODEL_STATE
     _local_only(request)
     name = str((payload or {}).get("model", "")).strip()
@@ -214,7 +282,7 @@ def model_override(request: Request, payload: dict):
         raise HTTPException(400, "اسم النموذج غير صالح.")
     MODEL_STATE = model_selector.manual(name); OLLAMA_MODEL = name
     model_selector.save_state(MODEL_STATE_PATH, MODEL_STATE)
-    return model_status()
+    return await model_status()
 
 # ---- Optional Wi-Fi access (see lan_access.py). Management calls work from THIS computer only. ----
 @app.get("/api/lan/status")
@@ -4756,9 +4824,17 @@ async def deposit_legal_reference(
     return _library_deposit_summary(saved, skipped, folder_count, duplicates, failures)
 # ================= المساعد القضائي الموحد (قراءة واقتراح فقط، محلي) =================
 import assistant as _as
+import article_lookup
+import reference_quality
+
+_ERR_LOG.setLevel(_logging.WARNING)   # حالة المحرك تُسجَّل أيضًا، لا الأخطاء وحدها
 
 _ARTICLE_RE = re.compile(r"(المادة|البند|القرار)\s*(?:رقم)?\s*([0-9٠-٩]+)")
 _YEAR_RE = re.compile(r"(20\d{2})")
+
+MAX_CHUNKS_PER_DOC = 200     # مستند ضخم لا يحتكر كل المقاطع ولا يختفي منها
+MAX_DOCS_IN_POOL = 60        # المستندات التي تُقطَّع للبحث الموضوعي (الأقرب لسؤال المستخدم)
+MAX_ARTICLE_DOCS = 60        # مراجع تُفحص عند السؤال عن مادة بعينها
 
 
 def _first_article(text: str) -> str:
@@ -4785,6 +4861,81 @@ def _validity_warning(question: str, effective_from: str, effective_to: str) -> 
     if ty is not None and qy > ty:
         return f"تاريخ الواقعة ({qy}) بعد انتهاء سريان هذا المرجع ({ty})؛ تحقق من النص الساري وقت الواقعة."
     return ""
+
+
+def _library_source(r, page_no=None) -> str:
+    source = f"مكتبة قانونية: {r[3]}"
+    if r[1] and r[1] != "مرجع قانوني مودع للمراجعة":
+        source += f" — {r[1]}"
+    if r[2]:
+        source += f" ({r[2]})"
+    if page_no:
+        source += f" — صفحة {page_no}"
+    return source
+
+
+def _library_passage(r, text: str, page_no, question: str, label: str = "") -> dict:
+    passage = {"source": _library_source(r, page_no), "text": text[:900], "library": True}
+    if page_no:
+        passage["page"] = page_no
+    article = label or _first_article(text) or _first_article(r[3])
+    if article:
+        passage["article"] = article
+    warning = _validity_warning(question, r[5], r[6])
+    if warning:
+        passage["warning"] = warning
+    return passage
+
+
+def _docs_with_article(conn, number: str):
+    """المراجع المعتمدة التي تحمل نص المادة المطلوبة برقمها (فحص في قاعدة البيانات لا في الترتيب)."""
+    n = str(number)
+    forms = [f"%مادة ({n})%", f"%مادة({n})%", f"%مادة {n}%", f"%مادة رقم {n}%",
+             f"%المادة ({n})%", f"%المادة {n}%", f"%المادة رقم {n}%", f"%مادة ({n} %"]
+    where = " OR ".join(["content LIKE ?"] * len(forms))
+    sql = ("SELECT id, doc_type, sub_category, title, content, effective_from, effective_to, "
+           "COALESCE(search_blob,'') FROM reference_docs WHERE is_active=1 AND is_approved=1 AND "
+           + reference_quality.sql_not_citable() + " AND (" + where + ") ORDER BY id DESC LIMIT "
+           + str(MAX_ARTICLE_DOCS))
+    return conn.execute(sql, forms).fetchall()
+
+
+def _doc_chunks(r):
+    """تقطيع مستند واحد يحترم علامات الصفحات، بحدّ أقصى لكل مستند."""
+    content = r[4] or ""
+    page_parts = re.split(r"\[صفحة\s*(\d+)\]", content)
+    segments = []
+    if len(page_parts) > 1:
+        segments.append((None, page_parts[0]))
+        for idx in range(1, len(page_parts) - 1, 2):
+            segments.append((page_parts[idx].strip(), page_parts[idx + 1]))
+    else:
+        segments.append((None, content))
+    out = []
+    for page_no, body in segments:
+        blocks = [b.strip() for b in re.split(r"\n\s*\n", body) if len(b.strip()) >= 40]
+        if not blocks and body.strip():
+            blocks = [body.strip()]
+        for block in blocks:
+            out.append((page_no, block))
+            if len(out) >= MAX_CHUNKS_PER_DOC:
+                return out
+    return out
+
+
+def _relevant_docs(rows, question: str):
+    """أقرب المستندات لسؤال موضوعي (بحث عادي): بالكلمات المشتركة في نص البحث الموحّد."""
+    if len(rows) <= MAX_DOCS_IN_POOL:
+        return rows
+    words = [t for t in _as.retrieval.tokens(question) if not t.isdigit()]
+    if not words:
+        return rows[:MAX_DOCS_IN_POOL]
+    scored = []
+    for index, r in enumerate(rows):
+        blob = r[7] or r[3] or ""
+        scored.append((sum(1 for w in words if w in blob), -index, index))
+    scored.sort(reverse=True)
+    return [rows[i] for _, _, i in scored[:MAX_DOCS_IN_POOL]]
 
 
 @app.post("/api/assistant")
@@ -4818,79 +4969,105 @@ async def judicial_assistant(request: Request):
                 (case_ref, f"%{case_ref}%", f"%{case_ref}%")).fetchall()
         else:
             rows = []
-            notes.append("لم يُحدد مرجع للملف المفتوح، فلم يُبحث في الأعمال المحفوظة منعًا لخلط القضايا؛ النتائج من الملف المفتوح والمكتبة فقط.")
+            notes.append("مفيش ملف قضية محدد، فمش ببحث في الأعمال المحفوظة منعًا لخلط القضايا. "
+                         "اختار الملف من القائمة فوق، أو شغّل الفحص الأول.")
         lib_rows = conn.execute(
-            "SELECT id, doc_type, sub_category, title, content, effective_from, effective_to "
-            "FROM reference_docs WHERE is_active=1 AND is_approved=1 ORDER BY id DESC LIMIT 400").fetchall()
+            "SELECT id, doc_type, sub_category, title, content, effective_from, effective_to, "
+            "COALESCE(search_blob,'') FROM reference_docs WHERE is_active=1 AND is_approved=1 AND "
+            + reference_quality.sql_not_citable() + " ORDER BY id DESC LIMIT 400").fetchall()
+        # السؤال عن مادة بعينها: نص المادة نفسها أولًا، قبل أي ترتيب أو تقطيع.
+        article_number = _as.retrieval.article_number(question)
+        article_passages = []
+        if article_number:
+            for r in _docs_with_article(conn, article_number):
+                found = article_lookup.find_article(r[4] or "", article_number)
+                if found:
+                    article_passages.append(_library_passage(r, found["text"], found["page"], question, found["label"]))
+                    if len(article_passages) >= 3:
+                        break
     if intent == "search" or not passages:
         blobs = [f"{r[3]} {r[2]} {r[1]} {r[4]}" for r in rows]
         for i, _ in _as.retrieval.rank(blobs, re.sub(r"^(?:ابحث(?: لي)?(?: عن)?)\s*", "", question), k=4):
             r = rows[i]
             passages.append({"source": f"عمل محفوظ لنفس القضية #{r[0]} — {r[3] or r[1]}",
                              "text": (r[4] or "")[:400]})
-    # The legal library and approved forms are always searched, alongside the open file.
+    # المكتبة القانونية: تُبحث دائمًا، مع الملف المفتوح.
+    # التقطيع يحترم علامات الصفحات [صفحة N]، ويغطي كل مستند بعدل: حدّ لكل مستند بدل
+    # حدّ كلي كان يستبعد المستندات الكبيرة أو يمنع بقية المكتبة من الظهور.
     lib_chunks = []
-    # التقطيع يحترم علامات الصفحات [صفحة N]، ويغطي المرجع كله لا أول صفحاته فقط،
-    # حتى يُنسب كل مقطع إلى صفحته (المصدر ورقم الصفحة مع كل معلومة).
-    for r in lib_rows:
-        content = r[4] or ""
-        page_parts = re.split(r"\[صفحة\s*(\d+)\]", content)
-        segments = []
-        if len(page_parts) > 1:
-            segments.append((None, page_parts[0]))
-            for idx in range(1, len(page_parts) - 1, 2):
-                segments.append((page_parts[idx].strip(), page_parts[idx + 1]))
-        else:
-            segments.append((None, content))
-        for page_no, body in segments:
-            blocks = [b.strip() for b in re.split(r"\n\s*\n", body) if len(b.strip()) >= 40]
-            if not blocks and body.strip():
-                blocks = [body.strip()]
-            for block in blocks:
-                lib_chunks.append((r, block, page_no))
-        if len(lib_chunks) > 1200:
-            break
+    for r in ([] if article_passages else _relevant_docs(lib_rows, question)):
+        for page_no, block in _doc_chunks(r):
+            lib_chunks.append((r, block, page_no))
     if lib_chunks:
         for i, _ in _as.retrieval.rank([f"{c[0][3]} {c[1]}" for c in lib_chunks], question, k=3):
             r, chunk, page_no = lib_chunks[i]
-            source = f"مكتبة قانونية: {r[3]}"
-            if r[1] and r[1] != "مرجع قانوني مودع للمراجعة":
-                source += f" — {r[1]}"
-            if r[2]:
-                source += f" ({r[2]})"
-            if page_no:
-                source += f" — صفحة {page_no}"
-            passage = {"source": source, "text": chunk[:600], "library": True}
-            if page_no:
-                passage["page"] = page_no
-            article = _first_article(chunk) or _first_article(r[3])   # العنوان يحمل رقم المادة غالبًا
-            if article:
-                passage["article"] = article
-            warning = _validity_warning(question, r[5], r[6])
-            if warning:
-                passage["warning"] = warning
-            passages.append(passage)
+            passages.append(_library_passage(r, chunk, page_no, question))
+    passages = article_passages + passages
+    # لا يُعرض المقطع نفسه مرتين (نص المادة يأتي مرة واحدة)
+    seen, unique = set(), []
+    for passage in passages:
+        key = (passage.get("source"), (passage.get("text") or "")[:80])
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(passage)
+    passages = unique
     if not passages:
         return {"kind": "text", "intent": intent, "section": section, "read_only": True, "sources": [], "notes": notes,
                 "answer": "لم أجد في الملف المفتوح ولا في المكتبة القانونية ولا في الأعمال المحفوظة ما يجيب. " + _as.HELP}
-    answer, model_note = None, "لم يعمل النموذج المحلي؛ هذه أقرب مقاطع المصدر بلا استنتاج."
+    answer, model_note = None, ""
+    model_state = await local_ai_state()
     if intent == "ask":
-        try:
-            ptxt = "\n".join(f"[{i+1}] ({p['source']}) {p['text']}" for i, p in enumerate(passages))
-            async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(240.0, connect=5.0), follow_redirects=False) as client:
-                raw = await local_ollama_post(client, OLLAMA_CHAT_URL, json={
-                    "model": OLLAMA_MODEL, "format": _as.ASK_SCHEMA,
-                    "messages": [{"role": "system", "content": _as.ASK_INSTRUCTION},
-                                 {"role": "user", "content": "السؤال: " + question + "\nالمقاطع:\n" + ptxt}],
-                    "options": {"temperature": 0, "num_ctx": min(NUM_CTX, 8192), "num_predict": 700}})
-            content = (raw.get("message", {}).get("content") or "").strip()
-            answer = _as.accept_model_answer(json.loads(content) if content else {}, passages)
-            model_note = "جواب النموذج المحلي مقبول لأن اقتباساته موجودة حرفيًا في المقاطع." if answer else "رفضت جواب النموذج لأن اقتباساته غير موجودة في المقاطع؛ هذه أقرب مقاطع المصدر."
-        except Exception:
-            pass
-    return {"kind": "answer" if answer else "passages", "intent": intent, "section": section, "read_only": True,
-            "answer": (answer["answer"] if answer else "أقرب مقاطع المصدر لسؤالك:"), "quotes": (answer or {}).get("quotes", []),
-            "model_note": model_note, "sources": passages, "notes": notes}
+        unavailable = ai_state_note(model_state)
+        if unavailable:
+            model_note = unavailable
+            _ERR_LOG.warning("AI unavailable: online=%s model_installed=%s bundle=%s model=%s err=%s",
+                             model_state["online"], model_state["model_installed"],
+                             model_state["bundle_present"], model_state["model"], model_state["error"])
+        else:
+            try:
+                ptxt = "\n".join(f"[{i+1}] ({p['source']}) {p['text']}" for i, p in enumerate(passages))
+                async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(240.0, connect=5.0), follow_redirects=False) as client:
+                    raw = await local_ollama_post(client, OLLAMA_CHAT_URL, json={
+                        "model": OLLAMA_MODEL, "format": _as.ASK_SCHEMA,
+                        "messages": [{"role": "system", "content": _as.ASK_INSTRUCTION},
+                                     {"role": "user", "content": "السؤال: " + question + "\nالمقاطع:\n" + ptxt}],
+                        "options": {"temperature": 0, "num_ctx": min(NUM_CTX, 8192), "num_predict": 700}})
+                # local_ollama_post يعيد httpx.Response؛ قراءة .json() هي عقدها.
+                payload = raw.json()
+                content = (payload.get("message", {}).get("content") or "").strip()
+                try:
+                    parsed = parse_llm_json(content) if content else {}
+                except HTTPException as exc:
+                    raise ValueError(str(exc.detail)) from exc
+                answer = _as.accept_model_answer(parsed, passages)
+                model_note = ("جواب النموذج المحلي مقبول لأن اقتباساته موجودة حرفيًا في المقاطع." if answer else
+                              "رفضت جواب النموذج لأن اقتباساته غير موجودة حرفيًا في المقاطع. هذه أقرب المقاطع.")
+            except HTTPException as exc:
+                reason = str(getattr(exc, "detail", "") or "")
+                busy = exc.status_code == 409
+                timed_out = exc.status_code == 504
+                model_note = ai_state_note(model_state, busy=busy, timeout=timed_out,
+                                           error="" if (busy or timed_out) else reason)
+                _ERR_LOG.warning("AI call failed: status=%s detail=%s", exc.status_code, reason)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                model_note = ai_state_note(dict(model_state, online=False))
+                _ERR_LOG.warning("AI connect failed: %s", type(exc).__name__)
+            except (asyncio.TimeoutError, httpx.TimeoutException) as exc:
+                model_note = ai_state_note(model_state, timeout=True)
+                _ERR_LOG.warning("AI timeout: %s", type(exc).__name__)
+            except ValueError as exc:
+                model_note = "المحرك رد برد غير مفهوم. أعد السؤال، وإن تكرر أعد تشغيل البرنامج."
+                _ERR_LOG.warning("AI unreadable reply: %s", type(exc).__name__)
+            except Exception as exc:
+                model_note = ai_state_note(model_state, error=type(exc).__name__)
+                _ERR_LOG.warning("AI failed: %s: %s", type(exc).__name__, exc)
+    search_only = not answer
+    return {"kind": "answer" if answer else "search_only", "intent": intent, "section": section, "read_only": True,
+            "answer": (answer["answer"] if answer else "مقاطع بحث فقط، ليست جوابًا:"),
+            "quotes": (answer or {}).get("quotes", []), "model_note": model_note,
+            "model_state": {k: model_state.get(k) for k in ("online", "model_installed", "bundle_present", "model")},
+            "search_only": search_only, "sources": passages, "notes": notes}
 # ================= الذاكرة الصياغية المحلية (أسلوب وتصحيحات عبارات؛ لا وقائع ولا تدريب) =================
 import drafting_memory as _dm
 
@@ -6190,9 +6367,25 @@ async def list_guideline_templates():
 # ================= تقديم الواجهة (ملفات مسموحة فقط) =================
 # لا نفتح مجلد المشروع بالكامل: قاعدة البيانات وكود السيرفر يجب ألا يكونا قابلين للتحميل من المتصفح.
 # Never expose arbitrary local files (including photos/documents) through a catch-all route.
-ALLOWED_STATIC_NAMES = {"index.html", "style.css", "icon-192.png", "icon-512.png", "manifest.webmanifest", "sw.js",
-                       "js/toast.js", "js/categories.js", "js/a11y.js", "js/lan-pairing.js", "js/model-controls.js", "js/shared.js"} | {f"js/parts/{n}.js" for n in (
-    "s01_vault_health_and_core", "s02_inspections_analysis", "s03_monthly_stats", "s04_promotion_reports", "s05_correspondence", "s06_search_and_saved_work", "s07_legal_and_templates_overview", "s08_legal_library_database", "s09_templates_library")}
+# قائمة الملفات الساكنة تُبنى من المجلد نفسه، لا تُكتب باليد: أي ملف واجهة جديد يُخدَم تلقائيًا
+# بمجرد وجوده في js/ أو js/parts/، فلا يمكن أن يُنسى ملف جديد ويظهر البرنامج ناقصًا.
+_STATIC_ROOT_FILES = {"index.html", "style.css", "icon-192.png", "icon-512.png",
+                      "manifest.webmanifest", "sw.js"}
+_STATIC_JS_DIRS = ("js", "js/parts")
+_STATIC_EXTS = (".js", ".css")
+
+def _build_allowed_static_names() -> set:
+    names = set(_STATIC_ROOT_FILES)
+    for folder in _STATIC_JS_DIRS:
+        base = os.path.join(BASE_DIR, *folder.split("/"))
+        if not os.path.isdir(base):
+            continue
+        for entry in sorted(os.listdir(base)):
+            if entry.lower().endswith(_STATIC_EXTS) and os.path.isfile(os.path.join(base, entry)):
+                names.add(f"{folder}/{entry}")
+    return names
+
+ALLOWED_STATIC_NAMES = _build_allowed_static_names()
 
 @app.get("/")
 def serve_index():

@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """استرجاع المقاطع من المكتبة المعتمدة فقط (محلي). يحسّن اختيار المقاطع التي يراها النموذج:
 - تطبيع وتجذيع عربي أقوى (حروف الجر والعطف + ال + لواحق الجمع والضمائر)
+- أرقام المواد تُحفظ كما هي: «المادة 16» ليست «المادة 1» ولا «المادة 160»
 - دمج BM25 مع تشابه مقاطع الحروف (Reciprocal Rank Fusion) لتحمّل اختلاف الصياغة
+- عند السؤال عن مادة بعينها، مقاطع تلك المادة تُقدَّم على غيرها
 - عدد مقاطع أكبر قليلًا (4) مع حدّ أدنى للصلة، وكل مقطع يحمل مصدره."""
 import re
 try:
@@ -11,9 +13,12 @@ except ImportError:  # احتياط
 _DIAC = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u0640]")
 _PRE = ("وال", "بال", "لل", "فال", "كال", "ال", "و", "ب", "ل", "ف")
 _SUF = ("ات", "ون", "ين", "ان", "ها", "هم", "ه", "ي", "ه")
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+# «المادة 16»، «مادة (16)»، «مادة رقم 16»، «البند 3». الرقم لا يُلحق به رقم آخر (160 ليست 16).
+_ARTICLE_RE = re.compile(r"(?:الماده|ماده|البند)\s*(?:رقم\s*)?[\(\[]?\s*(\d{1,4})\s*[\)\]]?(?!\d)")
 
 def norm(t):
-    t = _DIAC.sub("", t or "")
+    t = _DIAC.sub("", t or "").translate(_DIGITS)
     return t.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي").replace("ة", "ه")
 
 def stem(w):
@@ -24,7 +29,21 @@ def stem(w):
     return w
 
 def tokens(text):
-    return [stem(w) for w in re.sub(r"[^\w\s]", " ", norm(text)).split() if len(w) > 2]
+    out = []
+    for w in re.sub(r"[^\w\s]", " ", norm(text)).split():
+        if w.isdigit():
+            out.append(w)          # أرقام المواد تُحفظ كما هي (كانت تُسقط لطولها)
+        elif len(w) > 2:
+            out.append(stem(w))
+    return out
+
+def article_number(text):
+    """رقم المادة/البند المطلوب في السؤال، أو None."""
+    m = _ARTICLE_RE.search(norm(text))
+    return m.group(1) if m else None
+
+def article_pattern(number):
+    return re.compile(r"(?:الماده|ماده|البند)\s*(?:رقم\s*)?[\(\[]?\s*" + re.escape(str(number)) + r"\s*[\)\]]?(?!\d)")
 
 def _grams(toks):
     out = set()
@@ -52,4 +71,12 @@ def rank(blobs, query, k=4):
     order = sorted(range(len(blobs)), key=lambda i: -rrf[i])
     best = jac[order[0]] if order else 0
     # حدّ أدنى للصلة: لا نعطي النموذج مقاطع بلا صلة فعلية
-    return [(i, rrf[i]) for i in order[:k] if bm[i] > 0 or jac[i] >= max(0.08, 0.5 * best)]
+    kept = [(i, rrf[i]) for i in order[:k] if bm[i] > 0 or jac[i] >= max(0.08, 0.5 * best)]
+    # السؤال عن مادة بعينها: مقطع تلك المادة يُقدَّم مهما كان ترتيبه العددي
+    number = article_number(query)
+    if number:
+        pattern = article_pattern(number)
+        hits = [i for i in order if pattern.search(norm(blobs[i]))]
+        if hits:
+            return [(i, rrf[i]) for i in hits[:k]] + [(i, s) for i, s in kept if i not in hits][:max(0, k - len(hits))]
+    return kept

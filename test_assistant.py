@@ -46,29 +46,43 @@ class Handlers(unittest.TestCase):
 class Endpoint(unittest.TestCase):
     def test_endpoint(self):
         from fastapi.testclient import TestClient
-        import main
+        import httpx, main
         with TestClient(main.app) as c:
             tok = c.post("/api/vault/setup-or-verify", json={"password": "Synthetic-Pass-2026!"}).json()["token"]
             H = {"X-Vault-Token": tok}
             self.assertEqual(c.post("/api/assistant", headers=H, json={"question": ""}).status_code, 422)
             self.assertEqual(c.post("/api/assistant", json={"question": "x"}).status_code in (401, 403, 423), True)
-            async def down(client, url, *, json): raise RuntimeError("no model")
-            real = main.local_ollama_post; main.local_ollama_post = down
+            real_post, real_state = main.local_ollama_post, main.local_ai_state
+
+            async def offline():
+                return {"online": False, "installed": [], "model": main.OLLAMA_MODEL, "model_installed": False,
+                        "bundle_present": False, "error": "ConnectError"}
+
+            async def online():
+                return {"online": True, "installed": [main.OLLAMA_MODEL], "model": main.OLLAMA_MODEL,
+                        "model_installed": True, "bundle_present": True, "error": ""}
+
+            def reply(payload):
+                async def _fake(client, url, *, json):
+                    body = {"message": {"content": __import__("json").dumps(payload, ensure_ascii=False)}}
+                    return httpx.Response(200, json=body, request=httpx.Request("POST", url))
+                return _fake
+
             try:
+                main.local_ai_state = offline
                 r = c.post("/api/assistant", headers=H, json={"question": "ماذا طلب العامل؟", "section": "section-inspections", "context": CTX}).json()
-                self.assertEqual(r["kind"], "passages"); self.assertTrue(r["read_only"]); self.assertTrue(r["sources"])
-                async def fake_ok(client, url, *, json):
-                    return {"message": {"content": __import__("json").dumps({"answer": "طلب العامل الاطلاع على السجل", "quotes": ["الاطلاع على سجل الصرف"]}, ensure_ascii=False)}}
-                main.local_ollama_post = fake_ok
+                self.assertEqual(r["kind"], "search_only"); self.assertTrue(r["read_only"]); self.assertTrue(r["sources"])
+                self.assertIn("لا يوجد محرك", r["model_note"])
+                main.local_ai_state = online
+                main.local_ollama_post = reply({"answer": "طلب العامل الاطلاع على السجل", "quotes": ["الاطلاع على سجل الصرف"]})
                 r = c.post("/api/assistant", headers=H, json={"question": "ماذا طلب العامل؟", "context": CTX}).json()
                 self.assertEqual(r["kind"], "answer"); self.assertTrue(r["quotes"])
-                async def fake_bad(client, url, *, json):
-                    return {"message": {"content": __import__("json").dumps({"answer": "اختلس", "quotes": ["اعترف باختلاس المبلغ كاملا"]}, ensure_ascii=False)}}
-                main.local_ollama_post = fake_bad
+                main.local_ollama_post = reply({"answer": "اختلس", "quotes": ["اعترف باختلاس المبلغ كاملا"]})
                 r = c.post("/api/assistant", headers=H, json={"question": "ماذا طلب العامل؟", "context": CTX}).json()
-                self.assertEqual(r["kind"], "passages"); self.assertIn("رفضت", r["model_note"])
+                self.assertEqual(r["kind"], "search_only"); self.assertIn("رفضت", r["model_note"])
             finally:
-                main.local_ollama_post = real
+                main.local_ollama_post = real_post
+                main.local_ai_state = real_state
             r = c.post("/api/assistant", headers=H, json={"question": "راجع المشروع", "context": CTX}).json()
             self.assertEqual(r["intent"], "review")
             self.assertIn("jias-assistant", c.get("/js/model-controls.js").text)

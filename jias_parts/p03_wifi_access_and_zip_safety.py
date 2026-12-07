@@ -1,5 +1,5 @@
 @app.post("/api/model/override")
-def model_override(request: Request, payload: dict):
+async def model_override(request: Request, payload: dict):
     global OLLAMA_MODEL, MODEL_STATE
     _local_only(request)
     name = str((payload or {}).get("model", "")).strip()
@@ -7,7 +7,7 @@ def model_override(request: Request, payload: dict):
         raise HTTPException(400, "اسم النموذج غير صالح.")
     MODEL_STATE = model_selector.manual(name); OLLAMA_MODEL = name
     model_selector.save_state(MODEL_STATE_PATH, MODEL_STATE)
-    return model_status()
+    return await model_status()
 
 # ---- Optional Wi-Fi access (see lan_access.py). Management calls work from THIS computer only. ----
 @app.get("/api/lan/status")

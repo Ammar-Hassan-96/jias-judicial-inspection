@@ -78,17 +78,85 @@ def _safe(fn):
     try: fn()
     except Exception: pass
 
+# ---- حالة المحرك المحلي الحقيقية (يعمل؟ النموذج متسطب؟) بدل افتراض أنه جاهز ----
+_AI_BUNDLE_DIRS = (os.path.join(BASE_DIR, "ollama"), os.path.join(BASE_DIR, "offline_ai", "ollama"))
+
+
+def ai_bundle_present() -> bool:
+    """هل ملفات المحرك المحلي نفسها موجودة مع البرنامج (نسخة تعمل بلا إنترنت)؟"""
+    return any(os.path.isfile(os.path.join(folder, "ollama.exe")) for folder in _AI_BUNDLE_DIRS)
+
+
+def _model_matches(installed, wanted) -> bool:
+    want = str(wanted or "").strip()
+    if not want:
+        return False
+    for name in installed or []:
+        if name == want or name.startswith(want + ":") or want.startswith(name + ":"):
+            return True
+    return False
+
+
+async def local_ai_state() -> dict:
+    """حالة المحرك المحلي الآن، بلا أي إرسال لنص المستخدم: فحص قائمة النماذج فقط."""
+    base = OLLAMA_CHAT_URL.rsplit("/api/", 1)[0]
+    state = {"online": False, "installed": [], "model": OLLAMA_MODEL, "model_installed": False,
+             "bundle_present": ai_bundle_present(), "error": ""}
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(3.0, connect=1.5)) as client:
+            response = await client.get(base + "/api/tags")
+        if response.status_code == 200:
+            state["online"] = True
+            state["installed"] = [item.get("name", "") for item in response.json().get("models", [])
+                                  if isinstance(item, dict)]
+        else:
+            state["error"] = f"HTTP {response.status_code}"
+    except Exception as exc:
+        state["error"] = type(exc).__name__
+    state["model_installed"] = _model_matches(state["installed"], state["model"])
+    return state
+
+
+def ai_state_note(state: dict, *, busy: bool = False, timeout: bool = False, error: str = "") -> str:
+    """رسالة عربية واحدة تقول الحالة الحقيقية وما يفعله المستخدم، بدل «لم يعمل النموذج المحلي»."""
+    if not state.get("online"):
+        if state.get("bundle_present"):
+            return ("المحرك المحلي موجود مع البرنامج لكنه غير مفتوح الآن. اقفل البرنامج وافتحه مرة أخرى من run.bat، "
+                    "وإن تكرر شغّل Setup_AI_Offline مرة واحدة.")
+        return ("لا يوجد محرك ذكاء محلي على هذا الجهاز، فالبرنامج يبحث ويعرض المقاطع فقط ولا يكتب جوابًا. "
+                "انقل فولدر offline_ai إلى جوار البرنامج ثم شغّل Setup_AI_Offline مرة واحدة.")
+    if not state.get("model_installed"):
+        return (f"المحرك يعمل لكن النموذج ({state.get('model')}) غير مسطّب عليه. "
+                "شغّل Setup_AI_Offline مرة واحدة وسيُسطَّب من الملفات المرفقة بلا إنترنت.")
+    if busy:
+        return "المحرك مشغول بطلب آخر الآن. انتظر قليلًا ثم أعد السؤال."
+    if timeout:
+        return ("المحرك استغرق وقتًا أطول من المسموح ولم يُرجع جوابًا. أعد المحاولة، "
+                "وإن كان الجهاز بطيئًا فأغلق البرامج الأخرى.")
+    if error:
+        return ("المحرك رجع خطأ ولم يُكمل الجواب. اقفل البرنامج وافتحه مرة أخرى، "
+                "وإن تكرر أرسل ملف jias-errors.log من فولدر الخزنة للدعم.")
+    return ""
+
+
 @app.get("/api/model/status")
-def model_status():
+async def model_status():
     ram, gpu = check_device.ram_gb(), check_device.gpu_info()
+    ai = await local_ai_state()
+    # reason_ar يظل سبب اختيار النموذج؛ engine_note يقول الحقيقة عن المحرك نفسه.
+    reason = (MODEL_STATE or {}).get("reason_ar", "")
+    if not reason:
+        reason = "لم يُجرَ الفحص التلقائي بعد؛ النموذج الافتراضي qwen2.5:3b."
     return {"model": OLLAMA_MODEL, "mode": (MODEL_STATE or {}).get("mode", "default"),
-            "reason_ar": (MODEL_STATE or {}).get("reason_ar", "لم يُجرَ الفحص التلقائي بعد؛ النموذج الافتراضي qwen2.5:3b."),
+            "reason_ar": reason, "engine_note": ai_state_note(ai),
+            "ollama_online": ai["online"], "model_installed": ai["model_installed"],
+            "ai_bundle_present": ai["bundle_present"], "installed_models": ai["installed"],
             "tried": (MODEL_STATE or {}).get("tried", []), "notes": (MODEL_STATE or {}).get("notes", []),
             "ram_gb": round(ram, 1), "gpu": gpu or None, "busy": _model_busy["running"],
             "recommended": check_device.recommend(ram, gpu)["recommended_model"]}
 
 @app.post("/api/model/auto")
-def model_auto(request: Request):
+async def model_auto(request: Request):
     _local_only(request)
     if _env_model:
         raise HTTPException(409, "النموذج محدد من إعداد التشغيل (OLLAMA_MODEL). أزل الإعداد ليعمل الاختيار التلقائي.")
@@ -96,5 +164,5 @@ def model_auto(request: Request):
         _run_auto_select()
     except Exception:
         raise HTTPException(503, "تعذر الفحص: تأكد أن Ollama يعمل على هذا الجهاز وأن النموذج مثبّت.")
-    return model_status()
+    return await model_status()
 

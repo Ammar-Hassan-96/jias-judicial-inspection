@@ -1,8 +1,16 @@
 # ================= المساعد القضائي الموحد (قراءة واقتراح فقط، محلي) =================
 import assistant as _as
+import article_lookup
+import reference_quality
+
+_ERR_LOG.setLevel(_logging.WARNING)   # حالة المحرك تُسجَّل أيضًا، لا الأخطاء وحدها
 
 _ARTICLE_RE = re.compile(r"(المادة|البند|القرار)\s*(?:رقم)?\s*([0-9٠-٩]+)")
 _YEAR_RE = re.compile(r"(20\d{2})")
+
+MAX_CHUNKS_PER_DOC = 200     # مستند ضخم لا يحتكر كل المقاطع ولا يختفي منها
+MAX_DOCS_IN_POOL = 60        # المستندات التي تُقطَّع للبحث الموضوعي (الأقرب لسؤال المستخدم)
+MAX_ARTICLE_DOCS = 60        # مراجع تُفحص عند السؤال عن مادة بعينها
 
 
 def _first_article(text: str) -> str:
@@ -29,6 +37,81 @@ def _validity_warning(question: str, effective_from: str, effective_to: str) -> 
     if ty is not None and qy > ty:
         return f"تاريخ الواقعة ({qy}) بعد انتهاء سريان هذا المرجع ({ty})؛ تحقق من النص الساري وقت الواقعة."
     return ""
+
+
+def _library_source(r, page_no=None) -> str:
+    source = f"مكتبة قانونية: {r[3]}"
+    if r[1] and r[1] != "مرجع قانوني مودع للمراجعة":
+        source += f" — {r[1]}"
+    if r[2]:
+        source += f" ({r[2]})"
+    if page_no:
+        source += f" — صفحة {page_no}"
+    return source
+
+
+def _library_passage(r, text: str, page_no, question: str, label: str = "") -> dict:
+    passage = {"source": _library_source(r, page_no), "text": text[:900], "library": True}
+    if page_no:
+        passage["page"] = page_no
+    article = label or _first_article(text) or _first_article(r[3])
+    if article:
+        passage["article"] = article
+    warning = _validity_warning(question, r[5], r[6])
+    if warning:
+        passage["warning"] = warning
+    return passage
+
+
+def _docs_with_article(conn, number: str):
+    """المراجع المعتمدة التي تحمل نص المادة المطلوبة برقمها (فحص في قاعدة البيانات لا في الترتيب)."""
+    n = str(number)
+    forms = [f"%مادة ({n})%", f"%مادة({n})%", f"%مادة {n}%", f"%مادة رقم {n}%",
+             f"%المادة ({n})%", f"%المادة {n}%", f"%المادة رقم {n}%", f"%مادة ({n} %"]
+    where = " OR ".join(["content LIKE ?"] * len(forms))
+    sql = ("SELECT id, doc_type, sub_category, title, content, effective_from, effective_to, "
+           "COALESCE(search_blob,'') FROM reference_docs WHERE is_active=1 AND is_approved=1 AND "
+           + reference_quality.sql_not_citable() + " AND (" + where + ") ORDER BY id DESC LIMIT "
+           + str(MAX_ARTICLE_DOCS))
+    return conn.execute(sql, forms).fetchall()
+
+
+def _doc_chunks(r):
+    """تقطيع مستند واحد يحترم علامات الصفحات، بحدّ أقصى لكل مستند."""
+    content = r[4] or ""
+    page_parts = re.split(r"\[صفحة\s*(\d+)\]", content)
+    segments = []
+    if len(page_parts) > 1:
+        segments.append((None, page_parts[0]))
+        for idx in range(1, len(page_parts) - 1, 2):
+            segments.append((page_parts[idx].strip(), page_parts[idx + 1]))
+    else:
+        segments.append((None, content))
+    out = []
+    for page_no, body in segments:
+        blocks = [b.strip() for b in re.split(r"\n\s*\n", body) if len(b.strip()) >= 40]
+        if not blocks and body.strip():
+            blocks = [body.strip()]
+        for block in blocks:
+            out.append((page_no, block))
+            if len(out) >= MAX_CHUNKS_PER_DOC:
+                return out
+    return out
+
+
+def _relevant_docs(rows, question: str):
+    """أقرب المستندات لسؤال موضوعي (بحث عادي): بالكلمات المشتركة في نص البحث الموحّد."""
+    if len(rows) <= MAX_DOCS_IN_POOL:
+        return rows
+    words = [t for t in _as.retrieval.tokens(question) if not t.isdigit()]
+    if not words:
+        return rows[:MAX_DOCS_IN_POOL]
+    scored = []
+    for index, r in enumerate(rows):
+        blob = r[7] or r[3] or ""
+        scored.append((sum(1 for w in words if w in blob), -index, index))
+    scored.sort(reverse=True)
+    return [rows[i] for _, _, i in scored[:MAX_DOCS_IN_POOL]]
 
 
 @app.post("/api/assistant")
@@ -62,76 +145,102 @@ async def judicial_assistant(request: Request):
                 (case_ref, f"%{case_ref}%", f"%{case_ref}%")).fetchall()
         else:
             rows = []
-            notes.append("لم يُحدد مرجع للملف المفتوح، فلم يُبحث في الأعمال المحفوظة منعًا لخلط القضايا؛ النتائج من الملف المفتوح والمكتبة فقط.")
+            notes.append("مفيش ملف قضية محدد، فمش ببحث في الأعمال المحفوظة منعًا لخلط القضايا. "
+                         "اختار الملف من القائمة فوق، أو شغّل الفحص الأول.")
         lib_rows = conn.execute(
-            "SELECT id, doc_type, sub_category, title, content, effective_from, effective_to "
-            "FROM reference_docs WHERE is_active=1 AND is_approved=1 ORDER BY id DESC LIMIT 400").fetchall()
+            "SELECT id, doc_type, sub_category, title, content, effective_from, effective_to, "
+            "COALESCE(search_blob,'') FROM reference_docs WHERE is_active=1 AND is_approved=1 AND "
+            + reference_quality.sql_not_citable() + " ORDER BY id DESC LIMIT 400").fetchall()
+        # السؤال عن مادة بعينها: نص المادة نفسها أولًا، قبل أي ترتيب أو تقطيع.
+        article_number = _as.retrieval.article_number(question)
+        article_passages = []
+        if article_number:
+            for r in _docs_with_article(conn, article_number):
+                found = article_lookup.find_article(r[4] or "", article_number)
+                if found:
+                    article_passages.append(_library_passage(r, found["text"], found["page"], question, found["label"]))
+                    if len(article_passages) >= 3:
+                        break
     if intent == "search" or not passages:
         blobs = [f"{r[3]} {r[2]} {r[1]} {r[4]}" for r in rows]
         for i, _ in _as.retrieval.rank(blobs, re.sub(r"^(?:ابحث(?: لي)?(?: عن)?)\s*", "", question), k=4):
             r = rows[i]
             passages.append({"source": f"عمل محفوظ لنفس القضية #{r[0]} — {r[3] or r[1]}",
                              "text": (r[4] or "")[:400]})
-    # The legal library and approved forms are always searched, alongside the open file.
+    # المكتبة القانونية: تُبحث دائمًا، مع الملف المفتوح.
+    # التقطيع يحترم علامات الصفحات [صفحة N]، ويغطي كل مستند بعدل: حدّ لكل مستند بدل
+    # حدّ كلي كان يستبعد المستندات الكبيرة أو يمنع بقية المكتبة من الظهور.
     lib_chunks = []
-    # التقطيع يحترم علامات الصفحات [صفحة N]، ويغطي المرجع كله لا أول صفحاته فقط،
-    # حتى يُنسب كل مقطع إلى صفحته (المصدر ورقم الصفحة مع كل معلومة).
-    for r in lib_rows:
-        content = r[4] or ""
-        page_parts = re.split(r"\[صفحة\s*(\d+)\]", content)
-        segments = []
-        if len(page_parts) > 1:
-            segments.append((None, page_parts[0]))
-            for idx in range(1, len(page_parts) - 1, 2):
-                segments.append((page_parts[idx].strip(), page_parts[idx + 1]))
-        else:
-            segments.append((None, content))
-        for page_no, body in segments:
-            blocks = [b.strip() for b in re.split(r"\n\s*\n", body) if len(b.strip()) >= 40]
-            if not blocks and body.strip():
-                blocks = [body.strip()]
-            for block in blocks:
-                lib_chunks.append((r, block, page_no))
-        if len(lib_chunks) > 1200:
-            break
+    for r in ([] if article_passages else _relevant_docs(lib_rows, question)):
+        for page_no, block in _doc_chunks(r):
+            lib_chunks.append((r, block, page_no))
     if lib_chunks:
         for i, _ in _as.retrieval.rank([f"{c[0][3]} {c[1]}" for c in lib_chunks], question, k=3):
             r, chunk, page_no = lib_chunks[i]
-            source = f"مكتبة قانونية: {r[3]}"
-            if r[1] and r[1] != "مرجع قانوني مودع للمراجعة":
-                source += f" — {r[1]}"
-            if r[2]:
-                source += f" ({r[2]})"
-            if page_no:
-                source += f" — صفحة {page_no}"
-            passage = {"source": source, "text": chunk[:600], "library": True}
-            if page_no:
-                passage["page"] = page_no
-            article = _first_article(chunk) or _first_article(r[3])   # العنوان يحمل رقم المادة غالبًا
-            if article:
-                passage["article"] = article
-            warning = _validity_warning(question, r[5], r[6])
-            if warning:
-                passage["warning"] = warning
-            passages.append(passage)
+            passages.append(_library_passage(r, chunk, page_no, question))
+    passages = article_passages + passages
+    # لا يُعرض المقطع نفسه مرتين (نص المادة يأتي مرة واحدة)
+    seen, unique = set(), []
+    for passage in passages:
+        key = (passage.get("source"), (passage.get("text") or "")[:80])
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(passage)
+    passages = unique
     if not passages:
         return {"kind": "text", "intent": intent, "section": section, "read_only": True, "sources": [], "notes": notes,
                 "answer": "لم أجد في الملف المفتوح ولا في المكتبة القانونية ولا في الأعمال المحفوظة ما يجيب. " + _as.HELP}
-    answer, model_note = None, "لم يعمل النموذج المحلي؛ هذه أقرب مقاطع المصدر بلا استنتاج."
+    answer, model_note = None, ""
+    model_state = await local_ai_state()
     if intent == "ask":
-        try:
-            ptxt = "\n".join(f"[{i+1}] ({p['source']}) {p['text']}" for i, p in enumerate(passages))
-            async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(240.0, connect=5.0), follow_redirects=False) as client:
-                raw = await local_ollama_post(client, OLLAMA_CHAT_URL, json={
-                    "model": OLLAMA_MODEL, "format": _as.ASK_SCHEMA,
-                    "messages": [{"role": "system", "content": _as.ASK_INSTRUCTION},
-                                 {"role": "user", "content": "السؤال: " + question + "\nالمقاطع:\n" + ptxt}],
-                    "options": {"temperature": 0, "num_ctx": min(NUM_CTX, 8192), "num_predict": 700}})
-            content = (raw.get("message", {}).get("content") or "").strip()
-            answer = _as.accept_model_answer(json.loads(content) if content else {}, passages)
-            model_note = "جواب النموذج المحلي مقبول لأن اقتباساته موجودة حرفيًا في المقاطع." if answer else "رفضت جواب النموذج لأن اقتباساته غير موجودة في المقاطع؛ هذه أقرب مقاطع المصدر."
-        except Exception:
-            pass
-    return {"kind": "answer" if answer else "passages", "intent": intent, "section": section, "read_only": True,
-            "answer": (answer["answer"] if answer else "أقرب مقاطع المصدر لسؤالك:"), "quotes": (answer or {}).get("quotes", []),
-            "model_note": model_note, "sources": passages, "notes": notes}
+        unavailable = ai_state_note(model_state)
+        if unavailable:
+            model_note = unavailable
+            _ERR_LOG.warning("AI unavailable: online=%s model_installed=%s bundle=%s model=%s err=%s",
+                             model_state["online"], model_state["model_installed"],
+                             model_state["bundle_present"], model_state["model"], model_state["error"])
+        else:
+            try:
+                ptxt = "\n".join(f"[{i+1}] ({p['source']}) {p['text']}" for i, p in enumerate(passages))
+                async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(240.0, connect=5.0), follow_redirects=False) as client:
+                    raw = await local_ollama_post(client, OLLAMA_CHAT_URL, json={
+                        "model": OLLAMA_MODEL, "format": _as.ASK_SCHEMA,
+                        "messages": [{"role": "system", "content": _as.ASK_INSTRUCTION},
+                                     {"role": "user", "content": "السؤال: " + question + "\nالمقاطع:\n" + ptxt}],
+                        "options": {"temperature": 0, "num_ctx": min(NUM_CTX, 8192), "num_predict": 700}})
+                # local_ollama_post يعيد httpx.Response؛ قراءة .json() هي عقدها.
+                payload = raw.json()
+                content = (payload.get("message", {}).get("content") or "").strip()
+                try:
+                    parsed = parse_llm_json(content) if content else {}
+                except HTTPException as exc:
+                    raise ValueError(str(exc.detail)) from exc
+                answer = _as.accept_model_answer(parsed, passages)
+                model_note = ("جواب النموذج المحلي مقبول لأن اقتباساته موجودة حرفيًا في المقاطع." if answer else
+                              "رفضت جواب النموذج لأن اقتباساته غير موجودة حرفيًا في المقاطع. هذه أقرب المقاطع.")
+            except HTTPException as exc:
+                reason = str(getattr(exc, "detail", "") or "")
+                busy = exc.status_code == 409
+                timed_out = exc.status_code == 504
+                model_note = ai_state_note(model_state, busy=busy, timeout=timed_out,
+                                           error="" if (busy or timed_out) else reason)
+                _ERR_LOG.warning("AI call failed: status=%s detail=%s", exc.status_code, reason)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                model_note = ai_state_note(dict(model_state, online=False))
+                _ERR_LOG.warning("AI connect failed: %s", type(exc).__name__)
+            except (asyncio.TimeoutError, httpx.TimeoutException) as exc:
+                model_note = ai_state_note(model_state, timeout=True)
+                _ERR_LOG.warning("AI timeout: %s", type(exc).__name__)
+            except ValueError as exc:
+                model_note = "المحرك رد برد غير مفهوم. أعد السؤال، وإن تكرر أعد تشغيل البرنامج."
+                _ERR_LOG.warning("AI unreadable reply: %s", type(exc).__name__)
+            except Exception as exc:
+                model_note = ai_state_note(model_state, error=type(exc).__name__)
+                _ERR_LOG.warning("AI failed: %s: %s", type(exc).__name__, exc)
+    search_only = not answer
+    return {"kind": "answer" if answer else "search_only", "intent": intent, "section": section, "read_only": True,
+            "answer": (answer["answer"] if answer else "مقاطع بحث فقط، ليست جوابًا:"),
+            "quotes": (answer or {}).get("quotes", []), "model_note": model_note,
+            "model_state": {k: model_state.get(k) for k in ("online", "model_installed", "bundle_present", "model")},
+            "search_only": search_only, "sources": passages, "notes": notes}
