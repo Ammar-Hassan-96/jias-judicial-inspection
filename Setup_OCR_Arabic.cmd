@@ -104,6 +104,17 @@ if not exist "%TESSDATA%" mkdir "%TESSDATA%"
 findstr /i /c:"ara" "%TEMP%\jias_langs.txt" >nul
 if not errorlevel 1 goto verify
 
+rem حزمة العربية تُسلَّم داخل البرنامج في offline_ocr، فتُنسخ محليًا بلا إنترنت.
+set "BUNDLED=%HERE%offline_ocr\ara.traineddata"
+if exist "%BUNDLED%" (
+  echo نسخ حزمة اللغة العربية من داخل البرنامج، بلا إنترنت...
+  copy /Y "%BUNDLED%" "%TESSDATA%\ara.traineddata" >nul 2>nul
+  "%TESSDIR%\tesseract.exe" --list-langs > "%TEMP%\jias_langs.txt" 2>nul
+  findstr /i /c:"ara" "%TEMP%\jias_langs.txt" >nul
+  if not errorlevel 1 goto verify
+  echo تعذّر النسخ، سأجرّب التنزيل.
+)
+
 echo.
 echo الخطوة الأخيرة: تنزيل حزمة اللغة العربية، حجمها نحو 12 ميجابايت.
 set "OK="

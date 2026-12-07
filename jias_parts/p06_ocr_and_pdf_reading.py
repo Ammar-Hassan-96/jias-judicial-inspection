@@ -90,6 +90,19 @@ def _prepare_tesseract():
                 # language probe and Windows Tesseract invocation.
                 _OCR_TESSDATA_CONFIG = f"--tessdata-dir {short_data_dir.replace(os.sep, '/')}"
                 break
+        if not _OCR_TESSDATA_CONFIG:
+            # حزمة العربية تُسلَّم مع البرنامج في offline_ocr، فلا يحتاج جهاز العميل إنترنت
+            # ولا تثبيتًا يدويًا لقراءة صفحة ممسوحة. تُنسخ إلى مجلد بيانات قابل للكتابة.
+            bundled_ara = os.path.join(BASE_DIR, "offline_ocr", "ara.traineddata")
+            if os.path.isfile(bundled_ara):
+                bundled_dir = os.path.join(DATA_DIR, "tessdata_normalized")
+                os.makedirs(bundled_dir, exist_ok=True)
+                bundled_target = os.path.join(bundled_dir, "ara.traineddata")
+                if (not os.path.isfile(bundled_target)
+                        or os.path.getsize(bundled_target) != os.path.getsize(bundled_ara)):
+                    shutil.copy2(bundled_ara, bundled_target)
+                bundled_short = _short_windows_path(bundled_dir)
+                _OCR_TESSDATA_CONFIG = f"--tessdata-dir {bundled_short.replace(os.sep, '/')}"
         try:
             langs = pytesseract.get_languages(config=_OCR_TESSDATA_CONFIG)
         except Exception:
