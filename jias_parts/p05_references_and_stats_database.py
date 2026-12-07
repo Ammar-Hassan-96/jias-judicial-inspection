@@ -1,3 +1,4 @@
+import sys
 
 # ---------------------------------------------------------------------------------
 # المكتبة القانونية بقت شجرة فولدرات: كل ملف بيتسجل بمسار الفولدر اللي جوه أرشيف ZIP.
@@ -117,6 +118,7 @@ def list_references():
     cursor = conn.cursor()
     cursor.execute("SELECT id, doc_type, sub_category, title, substr(content, 1, 180), created_at, is_active, is_approved, content, folder_path, length(content), COALESCE(doc_code, ''), COALESCE(import_mode, '') FROM reference_docs ORDER BY id DESC")
     rows = cursor.fetchall()
+    derived_unknown = False
     try:
         derived = {int(d[0]): str(d[1] or "") for d in cursor.execute(
             "SELECT reference_id, text FROM reference_derived_text WHERE status='ready' "
@@ -124,14 +126,19 @@ def list_references():
         derived_status = {int(d[0]): str(d[1] or "") for d in cursor.execute(
             "SELECT reference_id, status FROM reference_derived_text ORDER BY id").fetchall()}
     except Exception:
+        # قراءة فاشلة ليست «صفر حرف»: نعلنها بدل أن تُعرض كسجل بلا نص.
         derived = {}
         derived_status = {}
+        derived_unknown = True
     conn.close()
+    requeue_failed = False
     try:
         _requeue_missing_derived()      # أي سجل بلا نص جاهز يدخل الطابور بمجرد فتح المكتبة
-    except Exception:
-        pass
+    except Exception as exc:   # فشل الإدخال يعني سجلاً بلا نص لا يلتقطه أحد
+        requeue_failed = True
+        print(f"[derived] تعذّر إعادة إدراج السجلات الناقصة في طابور القراءة: {exc}", file=sys.stderr)
     return {
+        "derived_unknown": derived_unknown, "requeue_failed": requeue_failed,
         "references": [
             {
                 "id": r[0],
@@ -145,6 +152,7 @@ def list_references():
                 "folder_path": r[9] or "",
                 "content_length": (len(r[8] or "") or len(derived.get(int(r[0]), ""))),
                 "derived_status": derived_status.get(int(r[0]), ""),
+                "text_read_failed": derived_unknown,
                 "doc_code": r[11] or "",
                 "import_mode": r[12] or "",
                 "eligible_for_analysis": bool(r[6]) and bool(r[7]) and 'نموذج استرشادي' not in (r[1] or '') and not ie._experimental_reference(r[3], r[8]),

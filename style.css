@@ -133,6 +133,7 @@ tr:nth-child(even){background:#f8fafb}
   .nav-action button{min-height:36px;padding:6px 9px;font-size:12px}
   .main-content{padding:20px 12px 44px}
   .page-main-title{margin-bottom:18px}
+
   .search-card,.info-card,.inspection-card,.stats-card,.promotions-card,.legal-card,.memo-card,.corr-card,.guidelines-card,.card,[class*="-card"]{padding:15px;border-radius:13px}
   .inspection-tabs-group,.promotions-tabs-group,[class*='tabs-group'],[class*='tab-actions']{flex-wrap:nowrap;scroll-snap-type:x proximity;padding:3px 2px 8px}
   .inspection-tabs-group>*,.promotions-tabs-group>*{scroll-snap-align:start;flex:0 0 auto}
@@ -379,3 +380,13 @@ input,select,textarea{border-color:#dbe3ec!important;border-radius:10px;backgrou
   .legal-zip-list{max-height:none}
   .legal-zip-review{padding:11px}
 }
+
+/* صفوف رؤوس الأقسام وأشرطة الأزرار: قاعدة واحدة لكل الشاشات */
+.section-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:18px}
+.section-head .page-main-title{margin-bottom:0}
+.corr-main-toolbar,.promo-main-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}
+.corr-main-toolbar>*,.promo-main-toolbar>*{flex:0 1 auto}
+/* تحت 1100px: شريط الحالة ينزل سطرًا كامل العرض، والأزرار تُضغط لتظل في صف واحد بلا قطع */
+@media(max-width:1100px){.section-head{align-items:flex-start}.section-head .workspace-badge{order:2;flex:0 1 auto;max-width:100%}
+.corr-main-toolbar,.promo-main-toolbar{gap:8px}
+.corr-main-toolbar>*,.promo-main-toolbar>*{padding:9px 11px;font-size:13px}}

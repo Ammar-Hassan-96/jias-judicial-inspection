@@ -12,7 +12,12 @@
     window.jiasToast = function (message) {
         const text = String(message == null ? "" : message);
         const box = document.createElement("div");
-        const warn = /تعذر|خطأ|فشل|لا يمكن|غير مسموح|مرفوض|تحذير|تنبيه/.test(text);
+        // الرسائل العربية تُكتب بالشدة والهمزة أحيانًا وبغيرهما، فالمطابقة تكون على نص مُجرَّد من التشكيل.
+        // وكانت «تعذّر» (بشدة) لا تُطابق «تعذر»، فتظهر رسالة فشل بلون محايد.
+        const bare = text.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, "").replace(/\u0640/g, "");
+        // «لا نتائج» ليس تحذيرًا: النتيجة الفارغة معلومة محايدة، وفشل الحفظ تحذير.
+        const noResults = /لم يتم (العثور|ايجاد|إيجاد)|لا توجد نتائج|لم يعثر|لم يُعثر/.test(bare);
+        const warn = !noResults && /تعذر|خطا|فشل|لا يمكن|غير مسموح|مرفوض|تحذير|تنبيه|لم يتم|غير متاح|غير صالح|ناقص|محجوب/.test(bare);
         box.className = "jias-toast" + (warn ? " jias-toast-warn" : "");
         const body = document.createElement("div"); body.className = "jias-toast-text"; body.textContent = text;
         const close = document.createElement("button"); close.type = "button"; close.className = "jias-toast-close";

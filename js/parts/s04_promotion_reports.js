@@ -78,7 +78,7 @@ promoStepButtons.forEach(btn => {
 
 function requireOpenPromoWorkspace() {
     if (!activePromoWorkspaceId) {
-        alert("لا توجد مساحة عمل تقرير مفتوحة حالياً.\nيرجى الضغط على «تقرير جديد» لإنشاء مساحة عمل أو اختيار تقرير قائم من القائمة.");
+        alert("لا توجد مساحة عمل مفتوحة حالياً.\nيرجى الضغط على «تقرير جديد» لإنشاء مساحة عمل أو اختيار تقرير قائم من القائمة.");
         return false;
     }
     return true;

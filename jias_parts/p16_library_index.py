@@ -295,6 +295,7 @@ def get_reference_map(ref_id: int):
         conn.close()
     stored_chars = 0
     derived_chars = 0
+    text_read_failed = False
     try:
         with closing(sqlite3.connect(DB_NAME)) as conn2:
             stored_chars = int(conn2.execute(
@@ -303,11 +304,13 @@ def get_reference_map(ref_id: int):
                 "SELECT COALESCE(SUM(length(text)),0) FROM reference_derived_text "
                 "WHERE reference_id=? AND status='ready'", (ref_id,)).fetchone()[0] or 0)
     except Exception:
-        pass
+        # قراءة فاشلة ليست «لا نص مقروء»: كان الخطأ يُبتلع فيظهر المستند كأنه فارغ.
+        text_read_failed = True
     return {"id": ref_id, "title": row[0], "doc_code": row[1], "folder_path": row[2],
             "unit_count": len(units),
             "char_count": stored_chars or derived_chars,
-            "text_source": "stored" if stored_chars else ("derived" if derived_chars else "none"),
+            "text_read_failed": text_read_failed,
+            "text_source": "error" if text_read_failed else ("stored" if stored_chars else ("derived" if derived_chars else "none")),
             "units": [{"unit_no": u[0], "kind": u[1], "label": u[2], "keywords": u[3],
                        "char_start": u[4], "char_end": u[5], "preview": u[6]} for u in units]}
 
@@ -325,20 +328,22 @@ def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
             "FROM reference_docs r ORDER BY r.id DESC").fetchall()
         derived = _derived_raw_texts(conn)
         try:
-            pending_ids = {int(d[0]) for d in conn.execute(
-                "SELECT DISTINCT reference_id FROM reference_derived_text "
-                "WHERE status IN ('pending','retry')").fetchall()}
-        except Exception:
-            pending_ids = set()
-        try:
-            # ملفات محتاجة قارئ OCR غير متسطب: تُقال بالكلام بدل صفر صامت في الخريطة
             ocr_missing_ids = {int(d[0]) for d in conn.execute(
                 "SELECT DISTINCT reference_id FROM reference_derived_text "
                 "WHERE status='retry' AND COALESCE(note,'') LIKE '%OCR%'").fetchall()}
         except Exception:
             ocr_missing_ids = set()
+        try:
+            pending_ids = {int(d[0]) for d in conn.execute(
+                "SELECT DISTINCT reference_id FROM reference_derived_text "
+                "WHERE status IN ('pending','retry')").fetchall()}
+        except Exception:
+            # استعلام فاشل لا يعني «لا شيء قيد القراءة»: نعلن أن الحالة غير معروفة.
+            pending_ids = None
     finally:
         conn.close()
+    pending_known = pending_ids is not None
+    pending_ids = pending_ids or set()
     docs, total_units, unmapped, no_map, pending, ocr_missing = [], 0, 0, 0, 0, 0
     for row in rows:
         if "نموذج استرشادي" in (row[4] or ""):
@@ -368,7 +373,8 @@ def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
                      "text_source": text_source,
                      "reading_pending": chars == 0 and int(row[0]) in pending_ids,
                      "mapped": units > 0})
-    return {"document_count": len(docs), "unit_count": total_units,
+    return {"pending_unknown": not pending_known,
+            "document_count": len(docs), "unit_count": total_units,
             "unmapped_count": unmapped, "no_map_count": no_map, "reading_pending_count": pending,
             "ocr_missing_count": ocr_missing,
             "documents": docs[:max(1, min(limit, 500))]}

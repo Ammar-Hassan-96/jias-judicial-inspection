@@ -49,8 +49,12 @@ def _init_import_mode_column() -> None:
     try:
         try:
             conn.execute("ALTER TABLE reference_docs ADD COLUMN import_mode TEXT DEFAULT ''")
-        except sqlite3.OperationalError:
-            pass
+        except sqlite3.OperationalError as exc:
+            reason = str(exc).lower()
+            # متوقع فقط: العمود موجود بالفعل، أو الجدول لم يُنشأ بعد في أول تشغيل.
+            # أي سبب آخر يظهر هنا فورًا بدل أن يتحول لاستعلام مكسور بعد ثلاث شاشات.
+            if "duplicate column" not in reason and "no such table" not in reason:
+                raise
         conn.commit()
     finally:
         conn.close()

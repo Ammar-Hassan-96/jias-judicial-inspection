@@ -124,6 +124,7 @@ function renderTemplatesLists() {
     const card = (t, withDelete) => {
         const id = Number(t.id);
         const chars = Number(t.content_length || String(t.snippet || "").length);
+        const charsLabel = t.text_read_failed ? "تعذّرت قراءة النص الآن" : `${chars} حرف`;
         return `
         <div style="border:1px solid #cbd5d8; border-right:5px solid #c59b27; border-radius:10px; padding:14px 18px; margin-bottom:10px; background:#f9fbfb;">
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -137,7 +138,7 @@ function renderTemplatesLists() {
             <p style="font-size:13px; color:#556368; line-height:1.5;">${escapeHtml(t.snippet)}...</p>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
                 <button type="button" class="legal-ref-open-doc" onclick="openReferenceDocument(${id}, ${JSON.stringify(String(t.title || "")).replace(/"/g, "&quot;")})">📄 فتح المستند</button>
-                <button type="button" class="legal-ref-expand" data-expand-target="${id}" onclick="toggleReferenceText(${id})">📖 عرض النص كاملاً (${chars} حرف)</button>
+                <button type="button" class="legal-ref-expand" data-expand-target="${id}" onclick="toggleReferenceText(${id})">📖 عرض النص كاملاً (${charsLabel})</button>
             </div>
             <pre class="legal-ref-fulltext" id="legal-ref-full-${id}" hidden dir="auto"></pre>
         </div>`;

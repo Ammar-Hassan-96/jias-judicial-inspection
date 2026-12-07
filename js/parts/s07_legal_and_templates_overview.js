@@ -324,7 +324,7 @@ async function loadAllReferences() {
                             <strong style="color:#16323c; margin-right:8px; overflow-wrap:anywhere;">${escapeHtml(r.title)}</strong>
                             ${referenceReviewButton(r)}
                             <p class="legal-ref-snippet" style="color:#6c7a80; font-size:13px; margin-top:5px;">${escapeHtml(r.snippet)}…</p>
-                            <button type="button" class="legal-ref-expand" data-expand-target="${Number(r.id)}" onclick="toggleReferenceText(${Number(r.id)})">📖 عرض النص كاملاً (${Number(r.content_length || String(r.snippet || "").length)} حرف)</button>
+                            <button type="button" class="legal-ref-expand" data-expand-target="${Number(r.id)}" onclick="toggleReferenceText(${Number(r.id)})">📖 عرض النص كاملاً (${r.text_read_failed ? "تعذّرت قراءة النص الآن" : `${Number(r.content_length || String(r.snippet || "").length)} حرف`})</button>
                             <pre class="legal-ref-fulltext" id="legal-ref-full-${Number(r.id)}" hidden dir="auto"></pre>
                         </div>
                         <button onclick="deleteReferenceAndRefresh(${r.id})" style="background:#d9534f; color:white; border:none; padding:6px 12px; border-radius:6px; cursor:pointer;">حذف</button>

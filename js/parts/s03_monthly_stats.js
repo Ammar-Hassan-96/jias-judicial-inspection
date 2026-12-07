@@ -209,7 +209,7 @@ if (saveStatReportBtn) {
         const officialLetter = document.getElementById("stat-letter-editor").value.trim();
 
         if (!statMonth || !entityName) {
-            alert("يرجى اختيار شهر وسنة الإحصاء وإدخال اسم الجهة قبل الحفظ.");
+            alert("يرجى اختيار شهر وسنة الإحصاء وإدخال اسم الجهة أولاً.");
             return;
         }
         if (!reportText && !officialLetter) {
@@ -246,7 +246,7 @@ if (exportStatReportWordBtn) {
         const entityName = document.getElementById("stat-entity-name").value.trim();
         const statMonth = document.getElementById("stat-month").value;
         if (!entityName || !statMonth) {
-            alert("أدخل اسم الجهة وشهر الإحصاء أولًا.");
+            alert("يرجى اختيار شهر وسنة الإحصاء وإدخال اسم الجهة أولاً.");
             return;
         }
         const formData = new FormData();

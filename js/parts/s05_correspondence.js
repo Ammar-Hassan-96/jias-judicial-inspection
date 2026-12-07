@@ -255,8 +255,8 @@ if (btnBrowseLtrFiles && ltrFilesInput) {
 const btnLtrExtractDocs = document.getElementById("btn-ltr-extract-docs");
 if (btnLtrExtractDocs) {
     btnLtrExtractDocs.addEventListener("click", async () => {
-        if (!activeCorrWorkspaceId) { alert("احفظ بيانات المكاتبة أولاً."); return; }
-        if (!ltrFilesInput.files.length) { alert("اختر المستندات المراد إيداعها."); return; }
+        if (!activeCorrWorkspaceId) { alert("يرجى حفظ بيانات المكاتبة أولاً."); return; }
+        if (!ltrFilesInput.files.length) { alert("يرجى اختيار المستندات المراد إيداعها."); return; }
         const reviewedUploads=getReviewedUploads(ltrFilesInput);if(reviewedUploads===null)return;
 
         btnLtrExtractDocs.disabled = true;
@@ -463,8 +463,8 @@ if (btnBrowseReqFiles && reqFilesInput) {
 const btnReqExtractDocs = document.getElementById("btn-req-extract-docs");
 if (btnReqExtractDocs) {
     btnReqExtractDocs.addEventListener("click", async () => {
-        if (!activeCorrWorkspaceId) { alert("احفظ بيانات الطلب أولاً."); return; }
-        if (!reqFilesInput.files.length) { alert("اختر ملف الطلب والمرفقات."); return; }
+        if (!activeCorrWorkspaceId) { alert("يرجى حفظ بيانات الطلب أولاً."); return; }
+        if (!reqFilesInput.files.length) { alert("يرجى اختيار ملف الطلب والمرفقات."); return; }
         const reviewedUploads=getReviewedUploads(reqFilesInput);if(reviewedUploads===null)return;
 
         btnReqExtractDocs.disabled = true;

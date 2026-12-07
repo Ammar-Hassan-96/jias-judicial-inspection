@@ -515,6 +515,7 @@ function legalRefCard(ref) {
     const folder = legalFolderOf(ref) || "جذر المكتبة";
     const id = Number(ref.id);
     const chars = Number(ref.content_length || String(ref.snippet || "").length);
+    const charsLabel = ref.text_read_failed ? "تعذّرت قراءة النص الآن" : `${chars} حرف`;
     const code = String(ref.doc_code || "").trim();
     const hits = Number(ref.match_count || 0);
     const snippet = String(ref.snippet || "");
@@ -532,7 +533,7 @@ function legalRefCard(ref) {
             <p class="legal-ref-snippet">${escapeHtml(snippet)}${/…$/.test(snippet) ? "" : "…"}${hits > 1 ? ` <span class="legal-ref-hits">(${hits} إصابة في النص)</span>` : ""}</p>
             <div class="legal-ref-actions">
                 <button type="button" class="legal-ref-open-doc" onclick="openReferenceDocument(${id}, ${JSON.stringify(String(ref.title || "")).replace(/"/g, "&quot;")})">📄 فتح المستند</button>
-                <button type="button" class="legal-ref-expand" data-expand-target="${id}" onclick="toggleReferenceText(${id})">📖 عرض النص كاملاً (${chars} حرف)</button>
+                <button type="button" class="legal-ref-expand" data-expand-target="${id}" onclick="toggleReferenceText(${id})">📖 عرض النص كاملاً (${charsLabel})</button>
                 <button type="button" class="legal-ref-map-btn" onclick="openLegalReferenceMap(${id})">🗺️ خريطة المواد</button>
             </div>
             <pre class="legal-ref-fulltext" id="legal-ref-full-${id}" hidden dir="auto"></pre>
@@ -719,7 +720,8 @@ async function openLibraryMap() {
             const readingNow = Number(data.reading_pending_count || 0);
             summary.textContent = `${data.document_count} مرجع في المكتبة؛ ${data.unit_count} وحدة مفهرسة آليًا؛ ${data.unmapped_count} مرجع بلا خريطة.`
                 + (readingNow ? ` ${readingNow} ملف قيد القراءة الآن.` : "")
-                + (ocrMissing ? ` ${ocrMissing} ملفات محتاجة قارئ OCR عربي غير متسطب على هذا الجهاز، فتُقرأ بعد تثبيته.` : "");
+                + (ocrMissing ? ` ${ocrMissing} ملفات محتاجة قارئ OCR عربي غير متسطب على هذا الجهاز، فتُقرأ بعد تثبيته.` : "")
+                + (data.pending_unknown ? " تعذّر الآن فحص ما هو قيد القراءة، فالأرقام قد تكون ناقصة." : "");
         }
         if (list) {
             list.innerHTML = (data.documents || []).map(doc => `
@@ -747,7 +749,9 @@ window.openLegalReferenceMap = async function (id) {
         const title = document.getElementById("legal-map-title");
         if (title) title.textContent = `🗺️ خريطة: ${data.title}`;
         if (!data.units || !data.units.length) {
-            units.innerHTML = `<div class="empty-files-msg">هذا المرجع بلا نص مخزّن، فلا خريطة له. أعد إيداعه بنص مقروء ليدخل الخريطة.</div>`;
+            units.innerHTML = data.text_read_failed
+                ? `<div class="empty-files-msg">تعذّرت قراءة نص هذا المرجع من القاعدة الآن، فلا يمكن عرض خريطته. أعد المحاولة؛ وإن تكرر، فالخلل في القراءة لا في الملف نفسه.</div>`
+                : `<div class="empty-files-msg">هذا المرجع بلا نص مخزّن، فلا خريطة له. أعد إيداعه بنص مقروء ليدخل الخريطة.</div>`;
             return;
         }
         const kindLabel = data.units[0].kind === "page" ? "صفحة" : data.units[0].kind === "article" ? "مادة" : "مقطع";
