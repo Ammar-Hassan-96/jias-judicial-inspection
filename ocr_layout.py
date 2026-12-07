@@ -185,15 +185,49 @@ def ruling_lines(gray, min_len_frac=0.25):
     return horizontal, vertical, scale
 
 
+def _line_groups(ys, max_gap, min_lines=3):
+    """Split horizontal-rule positions into groups of consecutive, closely spaced rules."""
+    if not ys:
+        return []
+    groups = [[ys[0]]]
+    for y in ys[1:]:
+        if y - groups[-1][-1] <= max_gap:
+            groups[-1].append(y)
+        else:
+            groups.append([y])
+    return [g for g in groups if len(g) >= min_lines]
+
+
 def table_grid(gray):
     """Grid coordinates of a ruled table, or (None, None). xs and ys ascending."""
-    horizontal, vertical, scale = ruling_lines(gray)
-    h, w = horizontal.shape
+    small, scale = _downscale(to_gray(gray))
+    ink = binarise(small)
+    h, w = ink.shape
+    horizontal = _line_mask(ink, max(20, int(w * 0.25)), axis=0)
     ys = _cluster_positions(horizontal.sum(axis=1) / float(max(1, w)), threshold=0.30)
-    xs = _cluster_positions(vertical.sum(axis=0) / float(max(1, h)), threshold=0.20)
-    if len(ys) >= 3 and len(xs) >= 2:
-        return [int(round(x / scale)) for x in xs], [int(round(y / scale)) for y in ys]
-    return None, None
+    if len(ys) < 3:
+        return None, None
+    # A page holds several sets of horizontal rules: footnote separators, header rules.
+    # Only a group of closely spaced rules bounds a table, and the vertical rules are
+    # measured inside that band - normalising them by page height is what made real
+    # scanned tables come back with rows and no columns. Row heights differ from page to
+    # page, so the grouping distance is widened until a group also shows vertical rules.
+    best = None
+    for frac in (0.05, 0.10, 0.16, 0.25):
+        for group in _line_groups(ys, max(20, int(h * frac))):
+            top, bottom = max(0, group[0] - 2), min(h, group[-1] + 3)
+            band = ink[top:bottom]
+            band_h = max(1, band.shape[0])
+            vertical = _line_mask(band, max(10, int(band_h * 0.5)), axis=1)
+            xs = _cluster_positions(vertical.sum(axis=0) / float(band_h), threshold=0.5)
+            if len(xs) >= 2 and (best is None or len(group) > len(best[1])):
+                best = (xs, group)
+        if best is not None:
+            break
+    if best is None:
+        return None, None
+    xs, group = best
+    return ([int(round(x / scale)) for x in xs], [int(round(y / scale)) for y in group])
 
 
 def gutter_split(gray, min_frac=0.06):

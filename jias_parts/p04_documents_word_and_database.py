@@ -218,6 +218,9 @@ def extract_text_from_upload(file_bytes: bytes, filename: str) -> str:
     try:
         if ext == ".pdf":
             return extract_text_from_pdf_checked(file_bytes)[0]
+        elif ext in (".xlsx", ".xlsm", ".pptx"):
+            import office_text
+            return office_text.office_text(file_bytes, filename)
         elif ext == ".docx":
             # المستند كامل من XML: يشمل ما لا تعرضه d.paragraphs (جداول، صناديق نص، رؤوس وتذييلات)
             try:

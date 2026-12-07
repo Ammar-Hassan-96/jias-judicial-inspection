@@ -338,14 +338,17 @@ async def pdf_review_vision_read(session_id: str, page_number: int,
             "method": "local_vision", "review_required": True,
             "notice": "الناتج مقترح آلي؛ لم يُعتمد ولم يُدمج في التحليل."}
 
-DEPOSIT_ALLOWED_EXTS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg"}
+# Excel وPowerPoint كانا يُرفضان عند الرفع قبل أن يصل أي OCR: الملفات التي سمّاها
+# المستخدم أربعة أنواع، والمراجعة تحتاج أن تُقرأ كلها.
+OFFICE_TABLE_EXTS = {".xlsx", ".xlsm", ".pptx"}
+DEPOSIT_ALLOWED_EXTS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg"} | OFFICE_TABLE_EXTS
 
 def extract_document_for_deposit(file_bytes: bytes, filename: str) -> tuple[str, dict]:
     """Shared document intake for library/templates; PDF warnings remain review-gated."""
     ext = os.path.splitext(filename or "")[1].lower()
     if ext not in DEPOSIT_ALLOWED_EXTS:
         raise HTTPException(status_code=415, detail=(
-            f"صيغة الملف غير مدعومة ({ext or 'بلا امتداد'}). استخدم PDF أو DOCX أو TXT أو صورة واضحة."
+            f"صيغة الملف غير مدعومة ({ext or 'بلا امتداد'}). استخدم PDF أو DOCX أو XLSX أو PPTX أو TXT أو صورة واضحة."
         ))
     if ext == ".pdf":
         return extract_pdf_for_deposit(file_bytes)
@@ -403,6 +406,11 @@ def _docx_xml_text(file_bytes: bytes) -> str:
 
 def extract_text_with_ocr(file_bytes: bytes, filename: str, *, inspection_case: bool = False) -> str:
     ext = os.path.splitext(filename)[1].lower()
+
+    # Excel وPowerPoint: تُقرأ بنية الورقة والشريحة من XML بالمعيار وحده، بلا حزم إضافية
+    if ext in OFFICE_TABLE_EXTS:
+        import office_text
+        return office_text.office_text(file_bytes, filename)
 
     # صور: OCR مباشر (وأي مشكلة في الإعداد تظهر للمستخدم برسالة واضحة)
     if ext in (".png", ".jpg", ".jpeg"):
