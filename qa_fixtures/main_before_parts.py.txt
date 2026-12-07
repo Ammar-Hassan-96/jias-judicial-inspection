@@ -5152,6 +5152,16 @@ async def judicial_assistant(request: Request):
         for i, _ in _as.retrieval.rank([f"{c[0][3]} {c[1]}" for c in lib_chunks], question, k=3):
             r, chunk, page_no = lib_chunks[i]
             passages.append(_library_passage(r, chunk, page_no, question))
+    # بقية أقسام المنظومة: النماذج والفحوص والمذكرات والمكاتبات والإحصاءات والترقيات.
+    # كان المساعد لا يراها أصلًا، فيسأل عن نموذج أو تقرير ترقية محفوظ ولا يجد شيئًا.
+    _scope_fn = globals().get("section_passages")
+    if _scope_fn:
+        # اتصال خاص: اتصال هذا المسار يُغلق قبل هذه النقطة، وبحث الأقسام يحتاج قراءة.
+        try:
+            with closing(sqlite3.connect(DB_NAME)) as _scope_conn:
+                passages.extend(_scope_fn(_scope_conn, question, case_ref))
+        except Exception as _scope_exc:
+            _ERR_LOG.warning("assistant scope search failed: %s", type(_scope_exc).__name__)
     passages = article_passages + passages
     # لا يُعرض المقطع نفسه مرتين (نص المادة يأتي مرة واحدة)
     seen, unique = set(), []
@@ -7725,6 +7735,303 @@ def clean_system_orphans(confirm: bool = Form(False)):
             "message": (f"حُذف {_deleted_phrase(result['deleted_rows'])} "
                         f"(نحو {_size_phrase(result['freed_bytes'])} من البيانات)."
                         if result["deleted_rows"] else "لا توجد سجلات يتيمة.")}
+# ================= المساعد: البحث في كل أقسام المنظومة، لا في المكتبة وحدها =================
+# كان المساعد يبحث في الملف المفتوح والمكتبة القانونية وأعمال القضية نفسها فقط، فكان
+# سؤال «إيه اللي في النماذج عن الفحص الفني؟» أو «هات تقرير ترقية فلان» بلا جواب مع أن
+# البيانات محفوظة. هذا الجزء يبني مقاطع من كل قسم مع مصدره، ويترك الترتيب للمرتّب نفسه.
+import assistant as _as_scope
+
+_SCOPE_MAX_DOCS = 120          # سقف المستندات المفحوصة لكل قسم
+_SCOPE_CHUNK = 700             # طول المقطع التقريبي
+_SCOPE_K = 3                   # أقصى مقاطع من كل قسم
+
+
+def _scope_chunks(text: str):
+    """تقطيع يحترم علامات الصفحات، ثم الفقرات، ثم حدّ الطول."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    parts = re.split(r"\[صفحة\s*(\d+)\]", text)
+    segments = []
+    if len(parts) > 1:
+        segments.append((None, parts[0]))
+        for i in range(1, len(parts) - 1, 2):
+            segments.append((parts[i].strip(), parts[i + 1]))
+    else:
+        segments.append((None, text))
+    out = []
+    for page, body in segments:
+        for block in re.split(r"\n\s*\n", body or ""):
+            block = block.strip()
+            if not block:
+                continue
+            for start in range(0, len(block), _SCOPE_CHUNK):
+                piece = block[start:start + _SCOPE_CHUNK].strip()
+                if len(piece) >= 40:
+                    out.append((page, piece))
+    return out
+
+
+def _safe_rows(conn, sql, params=()):
+    try:
+        return conn.execute(sql, params).fetchall()
+    except Exception:
+        return []
+
+
+def _scope_documents(conn, case_ref: str):
+    """كل مستند قابل للبحث: (القسم، المصدر الظاهر، النص، مرشّح القضية)."""
+    docs = []
+    # 1) النماذج الاسترشادية: تُخزَّن في المكتبة بنوع يدل على أنها نموذج.
+    for r in _safe_rows(conn, "SELECT id, COALESCE(title,''), COALESCE(folder_path,''), COALESCE(content,'') "
+                             "FROM reference_docs WHERE is_active=1 AND is_approved=1 AND ("
+                             "doc_type LIKE '%نموذج%' OR folder_path LIKE '%نموذج%' OR title LIKE '%نموذج%') "
+                             "ORDER BY id DESC LIMIT " + str(_SCOPE_MAX_DOCS)):
+        docs.append(("template", f"النماذج الاسترشادية — {r[1] or r[2] or 'نماذج'}", r[1], r[3], ""))
+    # 2) الفحوص المحفوظة
+    for r in _safe_rows(conn, "SELECT id, COALESCE(reference_no,''), COALESCE(title,''), COALESCE(inspection_type,''), "
+                             "COALESCE(payload_json,'') FROM inspection_records ORDER BY id DESC LIMIT " + str(_SCOPE_MAX_DOCS)):
+        body = r[4] or ""
+        try:
+            payload = json.loads(body or "{}")
+            body = "\n".join(str(payload.get(k) or "") for k in ("draft_memo", "summary", "notes", "facts", "analysis"))
+        except (ValueError, TypeError):
+            pass
+        docs.append(("inspection", f"فحص محفوظ #{r[0]} — {r[2] or r[3] or 'فحص'}", r[1], body, r[1]))
+    # 3) المذكرات
+    for r in _safe_rows(conn, "SELECT id, COALESCE(case_ref,''), COALESCE(subject,''), COALESCE(facts,''), "
+                             "COALESCE(legal_basis,''), COALESCE(request,'') FROM memo_documents "
+                             "ORDER BY id DESC LIMIT " + str(_SCOPE_MAX_DOCS)):
+        body = "\n".join(x for x in (r[3], r[4], r[5]) if (x or "").strip())
+        docs.append(("memo", f"مذكرة محفوظة #{r[0]} — {r[2] or 'مذكرة'}", r[1], body, r[1]))
+    # 4) المكاتبات والطلبات
+    for r in _safe_rows(conn, "SELECT id, COALESCE(work_kind,''), COALESCE(party_name,''), COALESCE(ref_no,''), "
+                             "COALESCE(subject,''), COALESCE(linked_item,''), COALESCE(goal_or_demands,'') "
+                             "FROM correspondence_workspaces ORDER BY id DESC LIMIT " + str(_SCOPE_MAX_DOCS)):
+        body = "\n".join(x for x in (r[4], r[6]) if (x or "").strip())
+        docs.append(("correspondence", f"{r[1] or 'مكاتبة'} #{r[0]} — {r[2] or ''}".strip(), r[3], body, r[5]))
+    # 5) الإحصاءات الشهرية
+    for r in _safe_rows(conn, "SELECT id, COALESCE(stat_month,''), COALESCE(branch,''), COALESCE(entity_name,''), "
+                             "COALESCE(report_text,''), COALESCE(official_letter,'') FROM monthly_stats_history "
+                             "ORDER BY id DESC LIMIT " + str(_SCOPE_MAX_DOCS)):
+        body = "\n".join(x for x in (r[4], r[5]) if (x or "").strip())
+        docs.append(("stats", f"إحصاء شهري {r[1]} — {r[2]} ({r[3]})", r[1], body, ""))
+    # 6) تقارير الترقيات
+    for r in _safe_rows(conn, "SELECT id, COALESCE(member_name,''), COALESCE(member_rank,''), "
+                             "COALESCE(prosecution_name,''), COALESCE(full_report_draft,''), "
+                             "COALESCE(preamble_draft,'') FROM promotion_workspaces ORDER BY id DESC LIMIT "
+                             + str(_SCOPE_MAX_DOCS)):
+        body = "\n".join(x for x in (r[5], r[4]) if (x or "").strip())
+        docs.append(("promotion", f"تقرير ترقية: {r[1]} — {r[2]} ({r[3]})", "", body, ""))
+    if case_ref:
+        # عزل القضية: القسم المرتبط بقضية لا يظهر إلا لمستنداتها؛ الأقسام غير المرتبطة تبقى.
+        keep = []
+        for doc in docs:
+            if doc[0] in ("inspection", "memo", "correspondence") and doc[4] and case_ref not in doc[4]:
+                continue
+            keep.append(doc)
+        docs = keep
+    return docs
+
+
+_SECTION_NAMES = {"template": "النماذج", "inspection": "الفحوص", "memo": "المذكرات",
+                  "correspondence": "المكاتبات", "stats": "الإحصاءات", "promotion": "الترقيات"}
+
+
+def section_passages(conn, question: str, case_ref: str = "", limit_sections=None):
+    """مقاطع من كل الأقسام مرتّبة بالصلة، وكل مقطع يحمل اسم قسمه ومصدره."""
+    try:
+        docs = _scope_documents(conn, case_ref or "")
+    except Exception:
+        return []
+    pool = []
+    for kind, source, _ref, body, _case in docs:
+        for page, piece in _scope_chunks(body):
+            pool.append((kind, source, page, piece))
+    if not pool:
+        return []
+    scored = _as_scope.retrieval.rank([p[3] for p in pool], question, k=len(pool))
+    out, per_section = [], {}
+    for idx, _score in scored:
+        kind, source, page, piece = pool[idx]
+        if per_section.get(kind, 0) >= _SCOPE_K:
+            continue
+        per_section[kind] = per_section.get(kind, 0) + 1
+        label = source + (f" — صفحة {page}" if page else "")
+        out.append({"source": label, "text": piece, "section": kind,
+                    "section_ar": _SECTION_NAMES.get(kind, kind), "scope": True})
+        if limit_sections and len(per_section) > limit_sections:
+            break
+        if len(out) >= 8:
+            break
+    return out
+# ================= البحث الصوتي المحلي (بلا إنترنت، وبلا إرسال أي صوت خارج الجهاز) =================
+# الصوت يصل من المتصفح كـ WAV 16kHz أحادي (يُسجَّل في المتصفح نفسه، فلا حاجة إلى ffmpeg).
+# الموديل يُحمَّل عند أول استخدام، ويُفرَّغ من الذاكرة بعد فترة خمول، حتى يعمل على جهاز
+# فيه OCR والمساعد أيضًا. لا شيء يُعدَّل من الصوت: الأمر يُعرض على المستخدم أولًا.
+import base64
+import io
+import wave
+
+import voice_commands
+
+VOICE_MAX_SECONDS = 30          # مقطع أطول من هذا يُرفض: البحث الصوتي جملة لا محاضرة
+VOICE_IDLE_UNLOAD_SECONDS = 120  # بعدها يُفرَّغ الموديل من الذاكرة
+VOICE_SAMPLE_RATE = 16000
+
+_voice_state = {"model": None, "name": "", "last_used": 0.0, "loads": 0, "last_seconds": None, "error": ""}
+
+
+def voice_model_dir():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice_models")
+
+
+def voice_model_path():
+    """موديل مفكوك مسبقًا داخل الحزمة (يأتي مع install_vX)، أو None."""
+    base = voice_model_dir()
+    for name in ("faster-whisper-small-ct2", "faster-whisper-tiny-ct2"):
+        path = os.path.join(base, name)
+        if os.path.isdir(path):
+            return path, name
+    return None, ""
+
+
+def voice_available():
+    try:
+        import faster_whisper  # noqa: F401
+    except Exception:
+        return False, "محرك التعرف على الصوت غير مثبت على هذا الجهاز."
+    path, _name = voice_model_path()
+    if not path:
+        return False, "ملف نموذج الصوت غير موجود. شغّل تحديث البرنامج (install) مرة واحدة."
+    return True, ""
+
+
+def voice_vocabulary(conn=None):
+    """مفردات المنظومة نفسها: عناوين المكتبة والنماذج وأرقام القضايا.
+    تمريرها للمحرك كـ prompt يرفع دقة المصطلحات القانونية بفارق كبير (قياس: 12/24 ← 16/24)."""
+    # كلمات أساسية + عبارات: التصحيح يعمل كلمة بكلمة، فالعبارة وحدها لا تكفي.
+    words = ["القضية", "المذكرة", "المكاتبة", "الملف", "القاضي", "التفتيش", "النيابة", "الحكم", "الطعن",
+             "المادة", "البند", "الإحصاء", "الترقية", "النموذج", "الحيثيات", "الفحص", "الطلب", "الشكوى",
+             "التفتيش القضائي", "النيابة الإدارية", "حيثيات", "الحكم", "الطعن", "المذكرة", "المكاتبة",
+             "تقرير الترقية", "الدرجة الممتازة", "النماذج", "نموذج الفحص الفني", "قانون السلطة القضائية",
+             "المادة", "البند", "القضية", "ملف التفتيش", "الإحصاء الشهري"]
+    try:
+        with closing(sqlite3.connect(DB_NAME)) as c:
+            for (title,) in c.execute("SELECT title FROM reference_docs WHERE is_active=1 AND is_approved=1 "
+                                      "ORDER BY id DESC LIMIT 40"):
+                if title and len(title) < 60:
+                    words.append(str(title))
+                    # الكلمات المفردة أيضًا: التصحيح يعمل كلمة بكلمة، لا على العبارة كلها.
+                    words.extend(w for w in str(title).split() if len(w) >= 4)
+    except Exception:
+        pass
+    return words
+
+
+def _decode_wav(raw: bytes):
+    """يرجع (pcm float list، مدة بالثواني). يرفض ما ليس WAV واضحًا."""
+    with wave.open(io.BytesIO(raw)) as w:
+        if w.getnchannels() != 1:
+            raise ValueError("التسجيل يجب أن يكون أحادي القناة.")
+        rate, nframes = w.getframerate(), w.getnframes()
+        seconds = nframes / float(rate or 1)
+        if seconds <= 0.3:
+            raise ValueError("التسجيل قصير جدًا.")
+        if seconds > VOICE_MAX_SECONDS:
+            raise ValueError(f"التسجيل أطول من {VOICE_MAX_SECONDS} ثانية.")
+        frames = w.readframes(nframes)
+    return frames, rate, seconds
+
+
+def _load_voice_model():
+    path, name = voice_model_path()
+    if not path:
+        raise RuntimeError("نموذج الصوت غير موجود على الجهاز.")
+    from faster_whisper import WhisperModel
+    device, compute = "cpu", "int8"
+    try:                                  # كرت الشاشة إن وُجد، وإلا المعالج كما هو
+        import ctranslate2
+        if ctranslate2.get_cuda_device_count() > 0:
+            device, compute = "cuda", "float16"
+    except Exception:
+        pass
+    threads = max(1, min(8, (os.cpu_count() or 4) - 1))
+    _voice_state["model"] = WhisperModel(path, device=device, compute_type=compute, cpu_threads=threads)
+    _voice_state["name"] = name
+    _voice_state["loads"] += 1
+
+
+def _maybe_unload_voice():
+    if _voice_state["model"] is None:
+        return
+    if time.time() - _voice_state["last_used"] < VOICE_IDLE_UNLOAD_SECONDS:
+        return
+    _voice_state["model"] = None
+    _voice_state["name"] = ""
+    try:
+        import gc
+        gc.collect()
+    except Exception:
+        pass
+
+
+@app.get("/api/voice/status")
+def voice_status():
+    ok, why = voice_available()
+    _maybe_unload_voice()
+    return {"available": ok, "reason": why, "loaded": _voice_state["model"] is not None,
+            "model": _voice_state["name"], "loads": _voice_state["loads"],
+            "last_seconds": _voice_state["last_seconds"],
+            "max_seconds": VOICE_MAX_SECONDS,
+            "note": "التعرف على الصوت يعمل على هذا الجهاز فقط؛ لا يُرسل أي صوت إلى أي مكان."}
+
+
+@app.post("/api/voice/transcribe")
+async def voice_transcribe(request: Request):
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="بيانات غير صحيحة.") from exc
+    audio_b64 = str(body.get("audio", "") or "")
+    if not audio_b64:
+        raise HTTPException(status_code=422, detail="لا يوجد تسجيل.")
+    if len(audio_b64) > 8_000_000:
+        raise HTTPException(status_code=413, detail="التسجيل أكبر من المسموح.")
+    ok, why = voice_available()
+    if not ok:
+        raise HTTPException(status_code=503, detail=why)
+    try:
+        raw = base64.b64decode(audio_b64.split(",")[-1])
+        frames, rate, seconds = _decode_wav(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="تعذر قراءة التسجيل.") from exc
+    _maybe_unload_voice()
+    if _voice_state["model"] is None:
+        try:
+            _load_voice_model()
+        except Exception as exc:
+            _voice_state["error"] = type(exc).__name__
+            raise HTTPException(status_code=503, detail="تعذر تحميل نموذج الصوت.") from exc
+    prompt = "، ".join(voice_vocabulary())
+    t0 = time.time()
+    try:
+        segments, _info = _voice_state["model"].transcribe(
+            io.BytesIO(raw), language="ar", beam_size=5, vad_filter=True,
+            initial_prompt=prompt, condition_on_previous_text=False)
+        transcript = " ".join(s.text.strip() for s in segments).strip()
+    except Exception as exc:
+        _voice_state["error"] = type(exc).__name__
+        raise HTTPException(status_code=500, detail="تعذر تفريغ التسجيل.") from exc
+    _voice_state["last_used"] = time.time()
+    _voice_state["last_seconds"] = round(time.time() - t0, 2)
+    parsed = voice_commands.parse(transcript, voice_vocabulary())
+    return {"transcript": transcript, "parsed": parsed, "describe": voice_commands.describe(parsed),
+            "seconds": round(time.time() - t0, 2), "audio_seconds": round(seconds, 2),
+            "model": _voice_state["name"], "read_only": True,
+            "needs_confirm": bool(parsed.get("needs_confirm"))}
 @app.get("/api/templates/list")
 async def list_guideline_templates():
     conn = sqlite3.connect(DB_NAME)

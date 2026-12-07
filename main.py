@@ -29,6 +29,8 @@ PARTS = [
     "p19_work_search",
     "p20_template_usability",
     "p21_orphans",
+    "p22_assistant_scope",
+    "p23_voice",
     "p12_templates_list_and_static_serving"
 ]
 

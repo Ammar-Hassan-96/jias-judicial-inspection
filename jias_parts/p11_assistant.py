@@ -226,6 +226,16 @@ async def judicial_assistant(request: Request):
         for i, _ in _as.retrieval.rank([f"{c[0][3]} {c[1]}" for c in lib_chunks], question, k=3):
             r, chunk, page_no = lib_chunks[i]
             passages.append(_library_passage(r, chunk, page_no, question))
+    # بقية أقسام المنظومة: النماذج والفحوص والمذكرات والمكاتبات والإحصاءات والترقيات.
+    # كان المساعد لا يراها أصلًا، فيسأل عن نموذج أو تقرير ترقية محفوظ ولا يجد شيئًا.
+    _scope_fn = globals().get("section_passages")
+    if _scope_fn:
+        # اتصال خاص: اتصال هذا المسار يُغلق قبل هذه النقطة، وبحث الأقسام يحتاج قراءة.
+        try:
+            with closing(sqlite3.connect(DB_NAME)) as _scope_conn:
+                passages.extend(_scope_fn(_scope_conn, question, case_ref))
+        except Exception as _scope_exc:
+            _ERR_LOG.warning("assistant scope search failed: %s", type(_scope_exc).__name__)
     passages = article_passages + passages
     # لا يُعرض المقطع نفسه مرتين (نص المادة يأتي مرة واحدة)
     seen, unique = set(), []

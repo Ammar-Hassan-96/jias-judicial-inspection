@@ -34,3 +34,5 @@ offline_wheels/
 build/
 dist/
 *.spec.bak
+voice_models/
+JIAS_Voice_Arabic_Setup.zip
