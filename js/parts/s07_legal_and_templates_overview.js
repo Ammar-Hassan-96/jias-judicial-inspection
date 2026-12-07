@@ -109,13 +109,22 @@ if (uploadGuidelineBtn && guidelineFileInput) {
     });
 }
 
+// الزر يتبع حالة السجل نفسه: معتمد ⇒ لا زر اعتماد، مجرد «مراجعة النص» للاطلاع
 function referenceReviewButton(ref) {
     const id = Number(ref.id);
-    const status = (ref.import_mode === "as-is") ? "مستورد كما هو — الملف هو المرجع" : ref.experimental ? "مستبعد كتدريبي/تجريبي" : ref.approved ? "اعتماد بشري مسجل" : "بانتظار مراجعة الأصل";
-    return `<span style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;">
-        <small style="background:${ref.experimental ? "#fff0d8" : ref.approved ? "#e8f2ed" : "#f4f0e3"};color:${ref.experimental ? "#805b08" : ref.approved ? "#285b43" : "#765e22"};padding:4px 8px;border-radius:6px;font-weight:600;">${escapeHtml(status)}</small>
-        <button type="button" onclick="window.reviewReference(${id})" style="background:#e7eff1;color:#16323c;border:1px solid #cbd5d8;padding:5px 10px;border-radius:6px;cursor:pointer;">مراجعة النص والاعتماد</button>
-    </span>`;
+    const asIs = ref.import_mode === "as-is";
+    const derivedFailed = ["failed", "no_text", "unsupported", "no_file"].includes(String(ref.derived_status || ""));
+    let status;
+    if (ref.experimental) status = "مستبعد كتدريبي/تجريبي";
+    else if (ref.approved) status = asIs ? "معتمد تلقائيًا عند الرفع — الملف هو المرجع" : "اعتماد بشري مسجل";
+    else if (derivedFailed) status = "لم يُستخرج نص من الملف — غير معتمد وغير قابل للاستشهاد";
+    else if (asIs) status = "مستورد كما هو — بانتظار استخراج النص";
+    else status = "بانتظار مراجعة الأصل";
+    const badge = `<small style="background:${ref.experimental ? "#fff0d8" : ref.approved ? "#e8f2ed" : "#f4f0e3"};color:${ref.experimental ? "#805b08" : ref.approved ? "#285b43" : "#765e22"};padding:4px 8px;border-radius:6px;font-weight:600;">${escapeHtml(status)}</small>`;
+    const action = ref.approved
+        ? `<a href="#" onclick="window.reviewReference(${id});return false;" style="color:#176c70;font-size:.9em;text-decoration:underline;">مراجعة النص</a>`
+        : `<button type="button" onclick="window.reviewReference(${id})" style="background:#e7eff1;color:#16323c;border:1px solid #cbd5d8;padding:5px 10px;border-radius:6px;cursor:pointer;">مراجعة النص والاعتماد</button>`;
+    return `<span style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;">${badge}${action}</span>`;
 }
 
 function referenceReviewState(item) {
@@ -142,7 +151,11 @@ window.reviewReference = async function(id) {
         dialog.style.cssText = "width:min(900px,94vw);max-height:90vh;border:1px solid #b9cbd0;border-radius:12px;padding:20px;color:#16323c;box-shadow:0 12px 50px #0005";
         const heading = document.createElement("h3"); heading.textContent = item.title || "مراجعة الملف";
         const note = document.createElement("p");
-        note.textContent = item.experimental ? "هذا ملف تدريبي أو تجريبي؛ سيظل مستبعدًا من التحليل والتوليد." : "قارن النص المستخرج بالأصل، وتحقق من الجهة والمصدر والسريان قبل تسجيل الاعتماد البشري. الاعتماد لا يثبت بذاته صحة القانون أو انطباقه.";
+        note.textContent = item.experimental
+            ? "هذا ملف تدريبي أو تجريبي؛ سيظل مستبعدًا من التحليل والتوليد."
+            : item.approved
+                ? "هذا السجل معتمد تلقائيًا منذ رفع الملف؛ الملف نفسه هو المرجع، و«إلغاء الاعتماد» متاح لو أردت استبعاده. لا حاجة لتسجيل اعتماد جديد."
+                : "قارن النص المستخرج بالأصل، وتحقق من الجهة والمصدر والسريان قبل تسجيل الاعتماد البشري. الاعتماد لا يثبت بذاته صحة القانون أو انطباقه.";
         const textarea = document.createElement("textarea");
         textarea.readOnly = true; textarea.value = item.content || ""; textarea.dir = "auto";
         textarea.style.cssText = "width:100%;height:min(55vh,520px);box-sizing:border-box;white-space:pre-wrap;font:15px/1.8 system-ui;padding:12px;border:1px solid #cbd5d8;border-radius:8px";

@@ -453,6 +453,15 @@ async function renderViewerDocument() {
             frame.style.cssText = "width:100%;height:100%;border:0;background:#fff";
             frame.setAttribute("sandbox", "allow-same-origin");
             frame.srcdoc = data.html || "";
+            // لو الإطار طلع فاضي لأي سبب، نقولها بالكلام بدل صفحة بيضاء صامتة
+            frame.addEventListener("load", () => {
+                try {
+                    const shown = String(frame.contentDocument?.body?.innerText || "").trim();
+                    if (!shown) {
+                        body.innerHTML = `<p style="color:#a33">تعذر عرض المستند داخل البرنامج: الملف لا يحتوي نصًا مرئيًا. استخدم تاب «النص المستخرج»، أو ارفع نسخة PDF لنفس المستند.</p>`;
+                    }
+                } catch (e) { /* لا نعطّل العرض لو تعذر الفحص */ }
+            });
             body.appendChild(frame);
         } catch (error) {
             body.innerHTML = `<p style="color:#a33">${escapeHtml(error.message)}</p>`;

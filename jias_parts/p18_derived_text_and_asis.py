@@ -255,14 +255,36 @@ def _derived_search_texts(conn) -> dict:
     return out
 
 
+# حالات تعني أن الملف لا نص له: لا اعتماد تلقائي ولا استشهاد به
+_DERIVED_FAILED_STATES = ("failed", "no_text", "unsupported", "no_file")
+
+
 def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> None:
+    """يحدّث نص السجل المشتق، ويسقط الاعتماد التلقائي لأي ملف لم يُستخرج نصه.
+
+    القاعدة المعتمدة عند العميل: المستورد كما هو يدخل معتمدًا، لكن ملفًا بلا نص مستخرج
+    لا يُعتمد ولا يُستشهد به. فإن فشل الاستخراج سقط الاعتماد، وإن نجح بعد إعادة المحاولة عاد.
+    """
     conn = sqlite3.connect(DB_NAME)
     try:
+        row = conn.execute(
+            "SELECT reference_id, status FROM reference_derived_text WHERE id=?", (row_id,)).fetchone()
+        previous = str(row[1] or "") if row else ""
+        reference_id = int(row[0]) if row else 0
         conn.execute(
             "UPDATE reference_derived_text SET status=?, note=?, text=?, search_text=?, updated_at=? WHERE id=?",
             (status, str(note or "")[:400], str(text or ""),
              _norm_search_text(text) if text else "",
              datetime.now().isoformat(timespec="seconds"), row_id))
+        if reference_id:
+            if status in _DERIVED_FAILED_STATES:
+                conn.execute(
+                    "UPDATE reference_docs SET is_approved=0 WHERE id=? AND COALESCE(import_mode,'')='as-is'",
+                    (reference_id,))
+            elif status == "ready" and previous in _DERIVED_FAILED_STATES:
+                conn.execute(
+                    "UPDATE reference_docs SET is_approved=1 WHERE id=? AND COALESCE(import_mode,'')='as-is' "
+                    "AND doc_type NOT LIKE '%نموذج استرشادي%'", (reference_id,))
         conn.commit()
     finally:
         conn.close()

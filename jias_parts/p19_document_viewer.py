@@ -87,62 +87,148 @@ def reference_document_file(ref_id: int):
                              media_type=mime or "application/octet-stream", headers=headers)
 
 
-def _docx_paragraph_html(paragraph) -> str:
+def _docx_html_from_xml(payload: bytes) -> str:
+    """صفحة HTML منسّقة من XML المستند نفسه: فقرات وجداول وصناديق نص وعناصر تحكم، بالترتيب.
+
+    لا نعتمد على d.paragraphs لأنها تُسقط ما هو داخل صناديق النص وعناصر التحكم، فيظهر المستند فاضي.
+    """
+    import base64
+    import xml.etree.ElementTree as ET
+    ns = _W_NS
+    a_ns = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    r_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    v_ns = "{urn:schemas-microsoft-com:vml}"
+    media_budget = [40 * 1024 * 1024]
+
     def esc(text: str) -> str:
         return (str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
-    pieces = []
-    for run in paragraph.runs:
-        text = esc(run.text)
-        if not text:
-            continue
-        if run.bold:
+
+    def image_html(node) -> str:
+        """الصور داخل المستند (صفحات ممسوحة أو أختام) تظهر كما هي بدل صفحة فاضية."""
+        ids = [el.get(r_ns + "embed") or el.get(r_ns + "id") or el.get(v_ns + "id")
+               for el in node.iter() if el.get(r_ns + "embed") or el.get(r_ns + "id") or el.get(v_ns + "id")]
+        out = []
+        for rid in [i for i in ids if i]:
+            target = rels.get(rid)
+            if not target:
+                continue
+            part = "word/" + str(target).lstrip("/").replace("word/", "", 1)
+            try:
+                raw = archive.read(part)
+            except Exception:
+                continue
+            if not raw or len(raw) > 6 * 1024 * 1024 or media_budget[0] <= 0:
+                continue
+            media_budget[0] -= len(raw)
+            ext = os.path.splitext(part)[1].lower().lstrip(".")
+            mime = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
+                    "bmp": "image/bmp", "tif": "image/tiff", "tiff": "image/tiff", "emf": "image/emf",
+                    "wmf": "image/wmf"}.get(ext, "image/png")
+            out.append(f'<img alt="صورة في المستند" src="data:{mime};base64,{base64.b64encode(raw).decode()}" '
+                       f'style="max-width:100%;height:auto">')
+        return "".join(out)
+
+    def run_html(run) -> str:
+        props = run.find(ns + "rPr")
+        bold = props is not None and props.find(ns + "b") is not None
+        italic = props is not None and props.find(ns + "i") is not None
+        under = props is not None and props.find(ns + "u") is not None
+        pieces = []
+        for node in run:
+            if node.tag == ns + "t":
+                pieces.append(esc(node.text or ""))
+            elif node.tag == ns + "tab":
+                pieces.append(" ")
+            elif node.tag in (ns + "br", ns + "cr"):
+                pieces.append("<br>")
+            elif node.tag in (ns + "drawing", ns + "pict", ns + "object"):
+                pieces.append(image_html(node))
+        text = "".join(pieces)
+        if not text.strip():
+            return text
+        if bold:
             text = f"<strong>{text}</strong>"
-        if run.italic:
+        if italic:
             text = f"<em>{text}</em>"
-        if run.underline:
+        if under:
             text = f"<u>{text}</u>"
-        pieces.append(text)
-    inner = "".join(pieces) or esc(paragraph.text)
-    if not inner.strip():
-        return "<p class=\"sp\"></p>"
-    align_map = {0: "left", 1: "center", 2: "right", 3: "justify"}
-    align = align_map.get(int(getattr(paragraph.alignment, "value", 0) or 0) if paragraph.alignment is not None else 0, "right")
-    style_name = ""
-    try:
-        style_name = str(paragraph.style.name or "")
-    except Exception:
-        style_name = ""
-    lowered = style_name.lower()
-    if lowered.startswith("heading") or style_name.startswith("عنوان"):
-        level = "".join(ch for ch in style_name if ch.isdigit()) or "1"
-        level = str(max(1, min(int(level), 4)))
-        return f"<h{level} style=\"text-align:{align}\">{inner}</h{level}>"
-    return f"<p style=\"text-align:{align}\">{inner}</p>"
+        return text
 
+    def para_html(paragraph) -> str:
+        align = "right"
+        level = ""
+        props = paragraph.find(ns + "pPr")
+        if props is not None:
+            jc = props.find(ns + "jc")
+            if jc is not None:
+                align = {"both": "justify", "center": "center", "left": "left", "right": "right",
+                         "start": "right", "end": "left"}.get(str(jc.get(ns + "val") or ""), "right")
+            style = props.find(ns + "pStyle")
+            if style is not None:
+                name = str(style.get(ns + "val") or "").lower()
+                if name.startswith("heading") or name.startswith("عنوان"):
+                    digits = "".join(ch for ch in name if ch.isdigit()) or "1"
+                    level = str(max(1, min(int(digits), 4)))
+        inner = ""
+        for child in paragraph:
+            if child.tag == ns + "r":
+                inner += run_html(child)
+        boxes = []
+        for box in paragraph.iter(ns + "txbxContent"):
+            for sub in box.iter(ns + "p"):
+                boxes.append(para_html(sub))
+        if not inner.strip() and not boxes:
+            return ""
+        tag = f"h{level}" if level else "p"
+        main = f'<{tag} style="text-align:{align}">{inner}</{tag}>' if inner.strip() else ""
+        return main + "".join(boxes)
 
-def _docx_document_html(payload: bytes) -> str:
-    """صفحة HTML منسّقة من ملف Word نفسه: العناوين والفقرات والجداول بترتيبها الأصلي."""
-    from docx.table import Table
-    from docx.text.paragraph import Paragraph
-    document = docx.Document(io.BytesIO(bytes(payload)))
-    body = document.element.body
-    blocks = []
-    for child in body.iterchildren():
-        tag = str(getattr(child, "tag", ""))
-        if tag.endswith("}p"):
-            blocks.append(_docx_paragraph_html(Paragraph(child, document)))
-        elif tag.endswith("}tbl"):
-            table = Table(child, document)
-            rows = []
-            for row in table.rows:
-                cells = "".join(
-                    "<td>" + (str(cell.text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
-                    + "</td>" for cell in row.cells)
-                rows.append(f"<tr>{cells}</tr>")
-            blocks.append(f"<table>{''.join(rows)}</table>")
-    if not blocks:
-        blocks.append("<p class=\"sp\"></p>")
+    def table_html(table) -> str:
+        rows = []
+        for row in table.findall(ns + "tr"):
+            cells = []
+            for cell in row.findall(ns + "tc"):
+                parts = [para_html(p) for p in cell.findall(ns + "p")]
+                parts += [table_html(t) for t in cell.findall(ns + "tbl")]
+                cells.append("<td>" + "".join(p for p in parts if p) + "</td>")
+            rows.append("<tr>" + "".join(cells) + "</tr>")
+        return "<table>" + "".join(rows) + "</table>" if rows else ""
+
+    def walk(container, out: list) -> None:
+        for child in list(container):
+            if child.tag == ns + "p":
+                html = para_html(child)
+                if html:
+                    out.append(html)
+            elif child.tag == ns + "tbl":
+                html = table_html(child)
+                if html:
+                    out.append(html)
+            elif child.tag == ns + "sdt":
+                content = child.find(ns + "sdtContent")
+                if content is not None:
+                    walk(content, out)
+
+    with zipfile.ZipFile(io.BytesIO(bytes(payload))) as archive:
+        root = ET.fromstring(archive.read("word/document.xml"))
+        rels = {}
+        try:
+            rel_root = ET.fromstring(archive.read("word/_rels/document.xml.rels"))
+            for rel in rel_root:
+                rid = rel.get("Id")
+                if rid:
+                    rels[rid] = rel.get("Target") or ""
+        except Exception:
+            rels = {}
+        body = root.find(ns + "body")
+        blocks = []
+        if body is not None:
+            walk(body, blocks)
     return "".join(blocks)
+
+
+def _docx_plain_length(html: str) -> int:
+    return len(re.sub(r"<[^>]+>", " ", str(html or "")).strip())
 
 
 @app.get("/api/references/{ref_id}/document/html")
@@ -153,9 +239,13 @@ def reference_document_html(ref_id: int):
     if kind != "word":
         raise HTTPException(status_code=415, detail="هذا السجل ليس ملف Word بصيغة .docx.")
     try:
-        body = _docx_document_html(payload)
+        body = _docx_html_from_xml(payload)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"تعذر عرض ملف Word: {exc}") from exc
+    if _docx_plain_length(body) == 0 and "<img" not in body:
+        raise HTTPException(status_code=422, detail=(
+            "تعذر عرض هذا الملف: لا نص ولا صورة قابلة للعرض داخله. قد يكون مستندًا محميًا أو تالفًا؛ "
+            "استخدم تاب «النص المستخرج»، أو ارفع نسخة PDF لنفس المستند."))
     style = (
         "html,body{margin:0;padding:0;background:#fff;color:#111;}"
         "body{padding:28px 34px;font-family:'Segoe UI','Traditional Arabic',Arial,sans-serif;"
