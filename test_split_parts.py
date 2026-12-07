@@ -3,7 +3,7 @@
 import hashlib, re, subprocess, unittest, shutil
 from pathlib import Path
 HERE = Path(__file__).parent
-ORIGINAL_SCRIPT_SHA256 = "7d5873b3ec04c7bc4edc034ab0f1266112b917e1d70696383a71e5c622947b96"   # بصمة JS بعد تغيير كلمة المرور (v7_16) وبعد شجرة فولدرات المكتبة؛ تُعاد ضبطها عمدًا مع كل تغيير واجهة
+ORIGINAL_SCRIPT_SHA256 = "abd14b414680cacd688d9a109c3c150dc0f4b1bbede445653c99c62b8da376cc"   # بصمة JS بعد تغيير كلمة المرور (v7_16) وبعد شجرة فولدرات المكتبة؛ تُعاد ضبطها عمدًا مع كل تغيير واجهة
 OLD_NORMALIZE = '''
 _AR_DIACRITICS = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u0640]")
 def normalize_ar(text):

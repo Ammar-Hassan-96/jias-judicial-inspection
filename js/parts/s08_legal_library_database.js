@@ -103,7 +103,21 @@ if (btnSubmitLegalDeposit) {
 }
 
 // ---------- تفريغ المكتبة بالكامل: معاينة الأرقام ثم عبارة تأكيد حرفية ----------
-let legalClearPhrase = "";
+// العبارة ثابتة في الواجهة كمان، فلو تعذّر جلب الأرقام يفضل يعرف يكتب إيه ويكمّل.
+const CLEAR_PHRASE_FALLBACK = "حذف المكتبة";
+let legalClearPhrase = CLEAR_PHRASE_FALLBACK;
+let legalClearCountsOk = false;
+
+function legalClearFailMessage(err) {
+    const counts = document.getElementById("legal-clear-counts");
+    const keeps = document.getElementById("legal-clear-keeps");
+    legalClearCountsOk = false;
+    const why = !err ? "لا رد من البرنامج"
+        : (err.name === "TypeError" ? "مفيش اتصال بالبرنامج"
+        : (err.message || "لا رد من البرنامج"));
+    if (counts) counts.textContent = "تعذّر حساب الأرقام الآن (" + why + ").";
+    if (keeps) keeps.textContent = "تقدر تكمّل برضه: الحذف بياخد نسخة احتياطية مشفرة الأول، ولو النسخة فشلت مش بيتحذف أي حاجة. أو دوس «إعادة حساب الأرقام».";
+}
 
 async function loadLegalClearPreview() {
     const counts = document.getElementById("legal-clear-counts");
@@ -111,15 +125,23 @@ async function loadLegalClearPreview() {
     const label = document.getElementById("legal-clear-phrase-label");
     const phraseInput = document.getElementById("legal-clear-phrase");
     const confirmBtn = document.getElementById("btn-legal-clear-confirm");
+    legalClearPhrase = CLEAR_PHRASE_FALLBACK;
+    if (label) label.textContent = legalClearPhrase;     // العبارة ظاهرة من أول لحظة
     if (counts) counts.textContent = "جارٍ حساب ما سيُحذف…";
     if (keeps) keeps.textContent = "";
     if (confirmBtn) confirmBtn.disabled = true;
     if (phraseInput) phraseInput.value = "";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
-        const res = await fetch("/api/legal/clear-preview");
+        const res = await fetch("/api/legal/clear-preview", { signal: controller.signal });
+        if (!res.ok) {
+            legalClearFailMessage(new Error("رد البرنامج " + res.status));
+            return;
+        }
         const data = await res.json();
-        if (!res.ok) { showApiError(res); return; }
-        legalClearPhrase = String(data.phrase || "");
+        legalClearPhrase = String(data.phrase || CLEAR_PHRASE_FALLBACK);
+        legalClearCountsOk = true;
         if (counts) {
             counts.innerHTML = data.references
                 ? `سيُحذف <strong>${data.references}</strong> مرجعًا، ومعها <strong>${data.files}</strong> ملفًا محفوظًا (الملفات الأصلية كما رُفعت).`
@@ -129,8 +151,15 @@ async function loadLegalClearPreview() {
         if (label) label.textContent = legalClearPhrase;
         if (confirmBtn) confirmBtn.disabled = true;   // لا يتفعّل إلا بعبارة التأكيد الحرفية
     } catch (err) {
-        if (counts) counts.textContent = "تعذر حساب ما سيُحذف: " + err;
+        legalClearFailMessage(err && err.name === "AbortError" ? new Error("ما وصلش رد في ١٠ ثوانٍ") : err);
+    } finally {
+        clearTimeout(timer);
     }
+}
+
+const btnLegalClearRetry = document.getElementById("btn-legal-clear-retry");
+if (btnLegalClearRetry) {
+    btnLegalClearRetry.addEventListener("click", () => { loadLegalClearPreview(); });
 }
 
 if (btnLegalClear) {
@@ -145,7 +174,7 @@ if (legalClearPhraseInput) {
     legalClearPhraseInput.addEventListener("input", () => {
         const confirmBtn = document.getElementById("btn-legal-clear-confirm");
         if (!confirmBtn) return;
-        const ready = legalClearPhraseInput.value.trim() === legalClearPhrase && legalClearPhrase !== "";
+        const ready = legalClearPhraseInput.value.trim() === (legalClearPhrase || CLEAR_PHRASE_FALLBACK);
         confirmBtn.disabled = !ready;
     });
 }
@@ -154,7 +183,7 @@ const btnLegalClearConfirm = document.getElementById("btn-legal-clear-confirm");
 if (btnLegalClearConfirm) {
     btnLegalClearConfirm.addEventListener("click", async () => {
         const statusBox = document.getElementById("legal-clear-status");
-        if (legalClearPhraseInput.value.trim() !== legalClearPhrase) return;
+        if (legalClearPhraseInput.value.trim() !== (legalClearPhrase || CLEAR_PHRASE_FALLBACK)) return;
         btnLegalClearConfirm.disabled = true;
         btnLegalClearConfirm.textContent = "⏳ جارٍ أخذ نسخة احتياطية ثم الحذف...";
         const fd = new FormData();

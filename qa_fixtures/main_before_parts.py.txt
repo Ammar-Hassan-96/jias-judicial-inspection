@@ -6661,9 +6661,15 @@ def clear_library_preview():
     conn = sqlite3.connect(DB_NAME)
     try:
         counts = _library_counts(conn)
+        ok = True
+        note = ""
+    except Exception as exc:
+        counts = {"references": 0, "files": 0, "templates": 0}
+        ok = False
+        note = f"{type(exc).__name__}: {exc}"[:200]
     finally:
         conn.close()
-    return {**counts,
+    return {**counts, "ok": ok, "note": note,
             "phrase": CLEAR_LIBRARY_PHRASE,
             "keeps": ["المرجع المبني داخل البرنامج (التعليمات القضائية)", "النماذج الاسترشادية",
                       "القضايا وسجلات الفحص", "المذكرات وصورها",
