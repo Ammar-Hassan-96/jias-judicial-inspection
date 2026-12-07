@@ -391,14 +391,15 @@ window.deleteReferenceAndRefresh = async function(id, subCat = null) {
     }
 };
 
-// توليد قائمة السنوات بحرية (من 2015 إلى 2040) وربطها بالشهر
+// قائمة السنوات تتبع السنة الحالية: السنة القادمة ثم عشر سنوات إلى الوراء، وربطها بالشهر
 const statMonthSelect = document.getElementById("stat-month-select");
 const statYearSelect = document.getElementById("stat-year-select");
 const statHiddenMonth = document.getElementById("stat-month");
 const clearMonthYearBtn = document.getElementById("clear-month-year-btn");
 
 if (statYearSelect) {
-    for (let y = 2040; y >= 2015; y--) {
+    const thisYear = new Date().getFullYear();
+    for (let y = thisYear + 1; y >= thisYear - 10; y--) {
         const opt = document.createElement("option");
         opt.value = y;
         opt.textContent = y;

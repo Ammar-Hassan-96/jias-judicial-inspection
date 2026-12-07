@@ -123,6 +123,35 @@
                 <div class="search-main-content" style="width: 100%; max-width: 900px;">
                     <h1 class="page-main-title">بحث في المنظومة</h1>
 
+                    <div class="search-card">
+                        <div class="search-card-header">
+                            <h3>بحث شامل (فحوص، إحصائيات، تقارير ترقية، مكاتبات)</h3>
+                            <span class="search-subtitle-top">عبارة البحث</span>
+                        </div>
+                        <div class="search-input-wrapper">
+                            <input type="text" placeholder="اكتب رقم الفحص، اسم العضو، الشهر، أو نوع العمل..." id="search-query-input">
+                            <div class="search-buttons-group">
+                                <button class="btn-search-action" id="search-btn">بحث</button>
+                                <button class="btn-clear-action" id="clear-btn">مسح</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- حاوية نتائج البحث (تتغير ديناميكياً) -->
+                    <div id="search-results-container" class="info-card center-card">
+                        <div class="empty-search-icon">🔍</div>
+                        <h3>لم تُجرَ عملية بحث بعد</h3>
+                        <p>اكتب رقم الفحص، اسم العضو، الشهر، أو نوع المستند، ثم اضغط بحث.</p>
+                        <button class="btn-start-search" id="focus-search-btn">ابدأ البحث</button>
+                    </div>
+
+                    <!-- قائمة كافة ملفات العمل المحفوظة مسبقاً -->
+                    <div class="info-card">
+                        <h3 class="section-title-right">ملفات العمل المحفوظة في المنظومة</h3>
+                        <p class="section-desc-right">جميع الفحوص، الإحصائيات، تقارير الترقيات، والمكاتبات المحفوظة.</p>
+                        <div id="saved-files-list" class="empty-files-msg">جاري تحميل الملفات المحفوظة...</div>
+                    </div>
+
                     <section class="system-status-card" aria-labelledby="system-status-title">
                         <div class="system-status-header">
                             <div>
@@ -159,35 +188,6 @@
                             </div>
                         </form>
                     </section>
-
-                    <div class="search-card">
-                        <div class="search-card-header">
-                            <h3>بحث شامل (فحوص، إحصائيات، تقارير ترقية، مكاتبات)</h3>
-                            <span class="search-subtitle-top">عبارة البحث</span>
-                        </div>
-                        <div class="search-input-wrapper">
-                            <input type="text" placeholder="اكتب رقم الفحص، اسم العضو، الشهر، أو نوع العمل..." id="search-query-input">
-                            <div class="search-buttons-group">
-                                <button class="btn-search-action" id="search-btn">بحث</button>
-                                <button class="btn-clear-action" id="clear-btn">مسح</button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- حاوية نتائج البحث (تتغير ديناميكياً) -->
-                    <div id="search-results-container" class="info-card center-card">
-                        <div class="empty-search-icon">🔍</div>
-                        <h3>لم تُجرَ عملية بحث بعد</h3>
-                        <p>اكتب رقم الفحص، اسم العضو، الشهر، أو نوع المستند، ثم اضغط بحث.</p>
-                        <button class="btn-start-search" id="focus-search-btn">ابدأ البحث</button>
-                    </div>
-
-                    <!-- قائمة كافة ملفات العمل المحفوظة مسبقاً -->
-                    <div class="info-card">
-                        <h3 class="section-title-right">ملفات العمل المحفوظة في المنظومة</h3>
-                        <p class="section-desc-right">جميع الفحوص، الإحصائيات، تقارير الترقيات، والمكاتبات المحفوظة.</p>
-                        <div id="saved-files-list" class="empty-files-msg">جاري تحميل الملفات المحفوظة...</div>
-                    </div>
                 </div>
             </section>
 
@@ -463,7 +463,7 @@
             <option value="12">ديسمبر (12)</option>
         </select>
 
-        <!-- قائمة السنوات (تتولد تلقائياً من 2015 حتى 2040) -->
+        <!-- قائمة السنوات (تتولد تلقائياً حول السنة الحالية) -->
         <select id="stat-year-select" class="stat-select" style="padding: 11px 6px; border-right: 1px solid #cbd5d8;">
             <option value="">السنة...</option>
         </select>

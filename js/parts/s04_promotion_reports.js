@@ -14,6 +14,22 @@ let currentPromoState = {
 };
 
 const promoWorkspaceStatus = document.getElementById("promo-workspace-status");
+// شريط الحالة يقول الحقيقة: لا يبقى «لا توجد مساحة عمل» بينما قائمة التقارير المحفوظة مملوءة.
+const PROMO_IDLE_TEXT = "لا توجد مساحة عمل مفتوحة حالياً";
+let promoIdleText = null;
+function refreshPromoIdleBadge(savedCount) {
+    if (!promoWorkspaceStatus || activePromoWorkspaceId) return;
+    const current = (promoWorkspaceStatus.textContent || "").trim();
+    if (current !== PROMO_IDLE_TEXT && current !== promoIdleText) return;
+    if (!savedCount) { promoIdleText = null; promoWorkspaceStatus.textContent = PROMO_IDLE_TEXT; return; }
+    let phrase;
+    if (savedCount === 1) phrase = "تقرير واحد محفوظ";
+    else if (savedCount === 2) phrase = "تقريران محفوظان";
+    else if (savedCount <= 10) phrase = `${savedCount} تقارير محفوظة`;
+    else phrase = `${savedCount} تقريرًا محفوظًا`;
+    promoIdleText = `لا توجد مساحة عمل مفتوحة — لديك ${phrase}. اختر واحدًا من القائمة أو ابدأ «تقرير جديد».`;
+    promoWorkspaceStatus.textContent = promoIdleText;
+}
 const promoWorkspaceNav = document.getElementById("promo-workspace-nav");
 const promoEmptyBox = document.getElementById("promo-empty-workspace-box");
 const promoExistingSelect = document.getElementById("promo-existing-select");
@@ -78,6 +94,7 @@ async function refreshPromoLists() {
                 dataWs.workspaces.map(w => `<option value="${w.id}">${escapeHtml(w.member_name)} (${escapeHtml(w.period_start)} إلى ${escapeHtml(w.period_end)}) - [${escapeHtml(w.status)}]</option>`).join("");
             if (activePromoWorkspaceId) promoExistingSelect.value = activePromoWorkspaceId;
         }
+        refreshPromoIdleBadge((dataWs.workspaces || []).length);
 
         const resRefs = await fetch("/api/references/list");
         const dataRefs = await resRefs.json();

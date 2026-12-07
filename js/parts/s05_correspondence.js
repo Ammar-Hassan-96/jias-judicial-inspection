@@ -8,6 +8,34 @@ let corrCurrentState = {
 };
 
 const corrWorkspaceStatus = document.getElementById("corr-workspace-status");
+// نفس القاعدة: لا يقول «لا توجد مساحة عمل» والسجل فيه مكاتبات أو طلبات.
+const CORR_IDLE_TEXT = "لا توجد مساحة عمل مفتوحة حالياً";
+let corrIdleText = null;
+function refreshCorrIdleBadge(savedCount) {
+    if (!corrWorkspaceStatus || activeCorrWorkspaceId) return;
+    const current = (corrWorkspaceStatus.textContent || "").trim();
+    if (current !== CORR_IDLE_TEXT && current !== corrIdleText) return;
+    if (!savedCount) { corrIdleText = null; corrWorkspaceStatus.textContent = CORR_IDLE_TEXT; return; }
+    let phrase;
+    if (savedCount === 1) phrase = "مساحة عمل واحدة محفوظة";
+    else if (savedCount === 2) phrase = "مساحتا عمل محفوظتان";
+    else if (savedCount <= 10) phrase = `${savedCount} مساحات عمل محفوظة`;
+    else phrase = `${savedCount} مساحة عمل محفوظة`;
+    corrIdleText = `لا توجد مساحة عمل مفتوحة — لديك ${phrase}. اختر واحدة من «المكاتبات والطلبات السابقة» أو ابدأ واحدة جديدة.`;
+    corrWorkspaceStatus.textContent = corrIdleText;
+}
+async function loadCorrIdleBadge() {
+    try {
+        const res = await fetch("/api/correspondence/workspaces");
+        if (!res.ok) return;
+        const data = await res.json();
+        refreshCorrIdleBadge((data.items || []).length);
+    } catch (e) { /* يبقى النص الافتراضي */ }
+}
+loadCorrIdleBadge();
+// التحميل الأول يسبق فتح الخزنة، فيُعاد الفحص عند الدخول إلى القسم
+const corrNavBtn = document.querySelector('[data-target="section-libraries-requests"]');
+if (corrNavBtn) corrNavBtn.addEventListener("click", () => setTimeout(loadCorrIdleBadge, 400));
 const corrHomePlaceholder = document.getElementById("corr-home-placeholder");
 const corrLetterWorkspace = document.getElementById("corr-letter-workspace");
 const corrRequestWorkspace = document.getElementById("corr-request-workspace");
