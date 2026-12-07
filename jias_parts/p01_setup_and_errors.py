@@ -80,9 +80,9 @@ OLLAMA_CHAT_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/api/chat"
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
 NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "8192"))
 # الحد الأقصى للملف الواحد. كان 60 ميجابايت ثابتاً في الكود؛ صار إعداداً يمكن تغييره
-# بمتغير البيئة JIAS_MAX_UPLOAD_MB (الافتراضي 1024 = 1 جيجابايت). الحد الفعلي الآمن
-# تحدده ذاكرة الجهاز: يُفحص حجم الملف قبل قراءته ويُرفض إن لم تكفِ الذاكرة المتاحة.
-MAX_UPLOAD_MB = max(1, int(float(os.environ.get("JIAS_MAX_UPLOAD_MB", "1024"))))
+# بمتغير البيئة JIAS_MAX_UPLOAD_MB (الافتراضي 4096 = 4 جيجابايت، لأن مكتبة العميل أرشيف 1338 ميجابايت).
+# الحد الفعلي الآمن تحدده ذاكرة الجهاز: يُفحص حجم الملف قبل قراءته ويُرفض إن لم تكفِ الذاكرة المتاحة.
+MAX_UPLOAD_MB = max(1, int(float(os.environ.get("JIAS_MAX_UPLOAD_MB", "4096"))))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 MAX_INSPECTION_CHARS = int(os.environ.get("MAX_INSPECTION_CHARS", "6500"))          # max model input; user is warned of truncation
 # No cloud endpoint is permitted in this test build, even if a proxy/system variable is set.

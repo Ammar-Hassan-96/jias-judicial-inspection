@@ -101,7 +101,8 @@ class AsIsApprovalAndCitation(unittest.TestCase):
         hit = [s for s in sources if "لائحة 8842" in s.get("source", "")]
         self.assertTrue(hit, sources)
         self.assertIn("المادة 17", " ".join(s.get("text", "") for s in hit))
-        self.assertEqual(self._ref("لائحة 8842.txt")[0]["content_length"], 0, "المرجع نفسه بلا نص")
+        # طول النص المعروض = طول النص المستخرج من الملف، لا صفر
+        self.assertGreater(self._ref("لائحة 8842.txt")[0]["content_length"], 180)
 
 
 if __name__ == "__main__":

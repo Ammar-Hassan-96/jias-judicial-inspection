@@ -338,6 +338,69 @@ async def pdf_review_vision_read(session_id: str, page_number: int,
             "method": "local_vision", "review_required": True,
             "notice": "الناتج مقترح آلي؛ لم يُعتمد ولم يُدمج في التحليل."}
 
+DEPOSIT_ALLOWED_EXTS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg"}
+
+def extract_document_for_deposit(file_bytes: bytes, filename: str) -> tuple[str, dict]:
+    """Shared document intake for library/templates; PDF warnings remain review-gated."""
+    ext = os.path.splitext(filename or "")[1].lower()
+    if ext not in DEPOSIT_ALLOWED_EXTS:
+        raise HTTPException(status_code=415, detail=(
+            f"صيغة الملف غير مدعومة ({ext or 'بلا امتداد'}). استخدم PDF أو DOCX أو TXT أو صورة واضحة."
+        ))
+    if ext == ".pdf":
+        return extract_pdf_for_deposit(file_bytes)
+    text = extract_text_with_ocr(file_bytes, filename)
+    if not text.strip():
+        raise HTTPException(status_code=422, detail="لم يتم استخراج نص من الملف. تحقق من سلامته أو استخدم نسخة قابلة للقراءة.")
+    return text, {}
+
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+def _docx_xml_text(file_bytes: bytes) -> str:
+    """نص مستند Word كامل من XML: الفقرات والجداول والرؤوس والتذييلات وصناديق النص، بالترتيب."""
+    import xml.etree.ElementTree as ET
+    def walk(el) -> str:
+        parts = []
+        for child in el:
+            tag = child.tag
+            if tag == _W_NS + "t":
+                parts.append(child.text or "")
+            elif tag == _W_NS + "tab":
+                parts.append("\t")
+            elif tag in (_W_NS + "br", _W_NS + "cr"):
+                parts.append("\n")
+            elif tag == _W_NS + "p":
+                parts.append(walk(child))
+                parts.append("\n")
+            elif tag == _W_NS + "tc":
+                parts.append(walk(child).strip())
+                parts.append(" | ")
+            elif tag == _W_NS + "tr":
+                parts.append(walk(child))
+                parts.append("\n")
+            else:
+                parts.append(walk(child))
+        return "".join(parts)
+    blocks = []
+    with zipfile.ZipFile(io.BytesIO(file_bytes)) as archive:
+        members = ["word/document.xml"] + sorted(
+            n for n in archive.namelist()
+            if re.match(r"word/(header|footer)\d*\.xml$", n))
+        for member in members:
+            try:
+                raw = archive.read(member)
+            except KeyError:
+                continue
+            try:
+                root = ET.fromstring(raw)
+            except Exception:
+                continue
+            blocks.append(walk(root))
+    text = "\n".join(blocks)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
 def extract_text_with_ocr(file_bytes: bytes, filename: str, *, inspection_case: bool = False) -> str:
     ext = os.path.splitext(filename)[1].lower()
 

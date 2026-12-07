@@ -80,9 +80,9 @@ OLLAMA_CHAT_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/api/chat"
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
 NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "8192"))
 # الحد الأقصى للملف الواحد. كان 60 ميجابايت ثابتاً في الكود؛ صار إعداداً يمكن تغييره
-# بمتغير البيئة JIAS_MAX_UPLOAD_MB (الافتراضي 1024 = 1 جيجابايت). الحد الفعلي الآمن
-# تحدده ذاكرة الجهاز: يُفحص حجم الملف قبل قراءته ويُرفض إن لم تكفِ الذاكرة المتاحة.
-MAX_UPLOAD_MB = max(1, int(float(os.environ.get("JIAS_MAX_UPLOAD_MB", "1024"))))
+# بمتغير البيئة JIAS_MAX_UPLOAD_MB (الافتراضي 4096 = 4 جيجابايت، لأن مكتبة العميل أرشيف 1338 ميجابايت).
+# الحد الفعلي الآمن تحدده ذاكرة الجهاز: يُفحص حجم الملف قبل قراءته ويُرفض إن لم تكفِ الذاكرة المتاحة.
+MAX_UPLOAD_MB = max(1, int(float(os.environ.get("JIAS_MAX_UPLOAD_MB", "4096"))))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 MAX_INSPECTION_CHARS = int(os.environ.get("MAX_INSPECTION_CHARS", "6500"))          # max model input; user is warned of truncation
 # No cloud endpoint is permitted in this test build, even if a proxy/system variable is set.
@@ -463,9 +463,33 @@ async def read_upload(f: UploadFile) -> bytes:
             f"({size // (1024*1024)} ميجابايت). أغلق برامج أخرى أو قسّم الملف إلى أجزاء."))
     return await asyncio.to_thread(stream.read)
 
-ZIP_MAX_ENTRIES = int(os.environ.get("JIAS_ZIP_MAX_ENTRIES", "500"))
-ZIP_MAX_TOTAL_BYTES = int(os.environ.get("JIAS_ZIP_MAX_TOTAL_MB", "4096")) * 1024 * 1024
+ZIP_MAX_ENTRIES = int(os.environ.get("JIAS_ZIP_MAX_ENTRIES", "5000"))
+ZIP_MAX_TOTAL_BYTES = int(os.environ.get("JIAS_ZIP_MAX_TOTAL_MB", "20000")) * 1024 * 1024
 ZIP_ALLOWED_EXTS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg"}   # للعرض فقط؛ الاستيراد يقبل أي امتداد
+
+def _decode_zip_name(info) -> str:
+    """اسم العضو كما كتبه صاحبه. الأرشيفات القديمة تكتب الأسماء بترميز cp437 فيظهر العربي مشوّهًا."""
+    name = info.filename
+    if info.flag_bits & 0x800:          # العلم الرسمي: الاسم UTF-8 كما هو
+        return name
+    for enc in ("utf-8", "cp1256"):
+        try:
+            fixed = name.encode("cp437").decode(enc)
+        except Exception:
+            continue
+        if fixed != name:
+            return fixed
+    return name
+
+def _zip_info(zf: "zipfile.ZipFile", name: str):
+    """يبحث عن العضو بالاسم المعروض، مع الرجوع للاسم الأصلي لو كان الاسم مُعاد فكّه."""
+    try:
+        return zf.getinfo(name)
+    except KeyError:
+        for item in zf.infolist():
+            if _decode_zip_name(item) == name:
+                return item
+        raise
 
 def zip_document_names(zf: "zipfile.ZipFile") -> list[str]:
     infos = [item for item in zf.infolist() if not item.is_dir()]
@@ -482,11 +506,11 @@ def zip_document_names(zf: "zipfile.ZipFile") -> list[str]:
             raise HTTPException(status_code=400, detail="ملفات ZIP المشفرة غير مدعومة هنا.")
         if item.file_size > MAX_UPLOAD_BYTES or (item.compress_size and item.file_size > item.compress_size * 120):
             raise HTTPException(status_code=413, detail="ملف مضغوط بحجم أو نسبة ضغط غير آمنة.")
-        names.append(item.filename)     # كل ملف في أرشيف العميل يدخل كما هو، بأي امتداد
+        names.append(_decode_zip_name(item))     # كل ملف في أرشيف العميل يدخل كما هو، بأي امتداد
     return names
 
 def safe_zip_read(zf: "zipfile.ZipFile", name: str) -> bytes:
-    info = zf.getinfo(name)
+    info = _zip_info(zf, name)
     if info.file_size > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail=f"الملف داخل الأرشيف ({name}) أكبر من الحد المسموح.")
     return zf.read(name)
@@ -712,9 +736,15 @@ def extract_text_from_upload(file_bytes: bytes, filename: str) -> str:
         if ext == ".pdf":
             return extract_text_from_pdf_checked(file_bytes)[0]
         elif ext == ".docx":
+            # المستند كامل من XML: يشمل ما لا تعرضه d.paragraphs (جداول، صناديق نص، رؤوس وتذييلات)
+            try:
+                full = _docx_xml_text(file_bytes)
+            except Exception:
+                full = ""
+            if len(full.strip()) >= 40:
+                return full
             d = docx.Document(io.BytesIO(file_bytes))
             parts = [p.text for p in d.paragraphs if p.text.strip()]
-            # نصوص الجداول (كشوف الترقيات والإحصائيات غالباً داخل جداول)
             for table in d.tables:
                 for row in table.rows:
                     cells = [c.text.strip() for c in row.cells]
@@ -947,28 +977,49 @@ def change_vault_password(payload: PasswordChangeRequest, request: Request):
 @app.get("/api/system/health")
 async def system_health():
     """Local readiness only; a missing local model never blocks the non-AI UI."""
+    database_encrypted = False
     try:
         with closing(sqlite3.connect(DB_NAME)) as conn:
             cipher_row = conn.execute("PRAGMA cipher_version").fetchone()
-            active_documents = conn.execute(
-                "SELECT doc_type, title, content, is_active, is_approved FROM reference_docs WHERE is_active=1"
-            ).fetchall()
-            reference_counts = ie.reference_readiness_counts(active_documents)
-            reference_count = reference_counts["active_legal_reference_count"]
-            template_count = reference_counts["active_reference_template_count"]
-            excluded_reference_count = reference_counts["excluded_training_reference_count"]
-            excluded_template_count = reference_counts["excluded_training_template_count"]
-            pending_reference_count = reference_counts["pending_legal_reference_count"]
-            pending_template_count = reference_counts["pending_reference_template_count"]
         database_encrypted = bool(cipher_row and cipher_row[0])
     except Exception:
         database_encrypted = False
-        reference_count = 0
-        template_count = 0
-        excluded_reference_count = 0
-        excluded_template_count = 0
-        pending_reference_count = 0
-        pending_template_count = 0
+
+    # عدّادات المكتبة تُحسب من نفس صفوف شجرة المكتبة وبنفس تعريفها، فلا تقول جملة الحالة
+    # «لا يوجد مرجع مؤهل» بينما القائمة تعرض سجلات معتمدة.
+    reference_count = template_count = 0
+    excluded_reference_count = excluded_template_count = 0
+    pending_reference_count = pending_template_count = 0
+    library_total = library_eligible = library_unapproved = library_inactive = 0
+    library_counts_error = ""
+    try:
+        with closing(sqlite3.connect(DB_NAME)) as conn:
+            documents = conn.execute(
+                "SELECT COALESCE(doc_type,''), COALESCE(title,''), COALESCE(content,''), "
+                "COALESCE(is_active,0), COALESCE(is_approved,0) FROM reference_docs").fetchall()
+        library_total = len(documents)
+        active_documents = [row for row in documents if row[3]]
+        reference_counts = ie.reference_readiness_counts(active_documents)
+        reference_count = reference_counts["active_legal_reference_count"]
+        template_count = reference_counts["active_reference_template_count"]
+        excluded_reference_count = reference_counts["excluded_training_reference_count"]
+        excluded_template_count = reference_counts["excluded_training_template_count"]
+        pending_reference_count = reference_counts["pending_legal_reference_count"]
+        pending_template_count = reference_counts["pending_reference_template_count"]
+        for doc_type, title, content, active, approved in documents:
+            if 'نموذج استرشادي' in doc_type:
+                continue
+            if not active:
+                library_inactive += 1
+                continue
+            if ie._experimental_reference(title, content):
+                continue
+            if approved:
+                library_eligible += 1
+            else:
+                library_unapproved += 1
+    except Exception as exc:
+        library_counts_error = f"{type(exc).__name__}: {exc}"
 
     ocr_ready = False
     ocr_languages = []
@@ -1038,6 +1089,11 @@ async def system_health():
         "model_alternatives": model_alternatives[:10],
         "ollama_checked_urls": checked_urls,
         "active_legal_reference_count": reference_count,
+        "library_reference_total": library_total,
+        "library_reference_eligible": library_eligible,
+        "library_reference_unapproved": library_unapproved,
+        "library_reference_inactive": library_inactive,
+        "library_counts_error": library_counts_error,
         "active_reference_template_count": template_count,
         "excluded_training_reference_count": excluded_reference_count,
         "excluded_training_template_count": excluded_template_count,
@@ -1107,22 +1163,6 @@ def delete_work_item(item_id: int):
 
 
 # --- مسارات المكتبة القانونية والنماذج الاسترشادية (PDF / DOCX / ZIP) ---
-DEPOSIT_ALLOWED_EXTS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg"}
-
-def extract_document_for_deposit(file_bytes: bytes, filename: str) -> tuple[str, dict]:
-    """Shared document intake for library/templates; PDF warnings remain review-gated."""
-    ext = os.path.splitext(filename or "")[1].lower()
-    if ext not in DEPOSIT_ALLOWED_EXTS:
-        raise HTTPException(status_code=415, detail=(
-            f"صيغة الملف غير مدعومة ({ext or 'بلا امتداد'}). استخدم PDF أو DOCX أو TXT أو صورة واضحة."
-        ))
-    if ext == ".pdf":
-        return extract_pdf_for_deposit(file_bytes)
-    text = extract_text_with_ocr(file_bytes, filename)
-    if not text.strip():
-        raise HTTPException(status_code=422, detail="لم يتم استخراج نص من الملف. تحقق من سلامته أو استخدم نسخة قابلة للقراءة.")
-    return text, {}
-
 def _pdf_review_prefix(filename: str, diagnostics: dict) -> str:
     note = pdf_diagnostic_message(diagnostics)
     if not note:
@@ -1396,9 +1436,16 @@ def list_references():
         derived = {int(d[0]): str(d[1] or "") for d in cursor.execute(
             "SELECT reference_id, text FROM reference_derived_text WHERE status='ready' "
             "AND COALESCE(text,'') <> ''").fetchall()}
+        derived_status = {int(d[0]): str(d[1] or "") for d in cursor.execute(
+            "SELECT reference_id, status FROM reference_derived_text ORDER BY id").fetchall()}
     except Exception:
         derived = {}
+        derived_status = {}
     conn.close()
+    try:
+        _requeue_missing_derived()      # أي سجل بلا نص جاهز يدخل الطابور بمجرد فتح المكتبة
+    except Exception:
+        pass
     return {
         "references": [
             {
@@ -1411,7 +1458,8 @@ def list_references():
                 "is_active": bool(r[6]),
                 "approved": bool(r[7]),
                 "folder_path": r[9] or "",
-                "content_length": r[10] or 0,
+                "content_length": (len(r[8] or "") or len(derived.get(int(r[0]), ""))),
+                "derived_status": derived_status.get(int(r[0]), ""),
                 "doc_code": r[11] or "",
                 "import_mode": r[12] or "",
                 "eligible_for_analysis": bool(r[6]) and bool(r[7]) and 'نموذج استرشادي' not in (r[1] or '') and not ie._experimental_reference(r[3], r[8]),
@@ -1453,13 +1501,26 @@ def get_reference_for_review(ref_id: int):
 
 @app.get("/api/references/{ref_id}/text")
 def get_reference_full_text(ref_id: int):
-    """النص الكامل لسجل مكتبة، لعرضه داخل الصفحة بدون اختصار."""
+    """النص الكامل لسجل مكتبة: النص المحفوظ، أو النص المستخرج من الملف المستورد كما هو."""
+    derived = ""
     with closing(sqlite3.connect(DB_NAME)) as conn:
         row = conn.execute(
             "SELECT title, content, folder_path FROM reference_docs WHERE id=?", (ref_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, "المرجع أو النموذج غير موجود.")
-    return {"id": ref_id, "title": row[0], "content": row[1] or "", "folder_path": row[2] or ""}
+        if not row:
+            raise HTTPException(404, "المرجع أو النموذج غير موجود.")
+        try:
+            rows = conn.execute(
+                "SELECT COALESCE(text,''), status FROM reference_derived_text "
+                "WHERE reference_id=? AND status='ready' ORDER BY id", (ref_id,)).fetchall()
+            derived = "\n".join(str(x[0]) for x in rows if str(x[0] or "").strip()).strip()
+        except Exception:
+            derived = ""
+    content = row[1] or ""
+    used_derived = (not content.strip()) and bool(derived)
+    return {"id": ref_id, "title": row[0], "content": content if content.strip() else derived,
+            "folder_path": row[2] or "", "derived": used_derived,
+            "chars": len(content if content.strip() else derived),
+            "source_note": ("النص مستخرج آليًا من الملف المحفوظ؛ الملف الأصلي هو المرجع." if used_derived else "")}
 
 
 @app.get("/api/references/{ref_id}/sources/{source_id}")
@@ -3075,6 +3136,69 @@ async def pdf_review_vision_read(session_id: str, page_number: int,
     return {"source": session["filename"], "page": page_number, "text": text,
             "method": "local_vision", "review_required": True,
             "notice": "الناتج مقترح آلي؛ لم يُعتمد ولم يُدمج في التحليل."}
+
+DEPOSIT_ALLOWED_EXTS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg"}
+
+def extract_document_for_deposit(file_bytes: bytes, filename: str) -> tuple[str, dict]:
+    """Shared document intake for library/templates; PDF warnings remain review-gated."""
+    ext = os.path.splitext(filename or "")[1].lower()
+    if ext not in DEPOSIT_ALLOWED_EXTS:
+        raise HTTPException(status_code=415, detail=(
+            f"صيغة الملف غير مدعومة ({ext or 'بلا امتداد'}). استخدم PDF أو DOCX أو TXT أو صورة واضحة."
+        ))
+    if ext == ".pdf":
+        return extract_pdf_for_deposit(file_bytes)
+    text = extract_text_with_ocr(file_bytes, filename)
+    if not text.strip():
+        raise HTTPException(status_code=422, detail="لم يتم استخراج نص من الملف. تحقق من سلامته أو استخدم نسخة قابلة للقراءة.")
+    return text, {}
+
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+def _docx_xml_text(file_bytes: bytes) -> str:
+    """نص مستند Word كامل من XML: الفقرات والجداول والرؤوس والتذييلات وصناديق النص، بالترتيب."""
+    import xml.etree.ElementTree as ET
+    def walk(el) -> str:
+        parts = []
+        for child in el:
+            tag = child.tag
+            if tag == _W_NS + "t":
+                parts.append(child.text or "")
+            elif tag == _W_NS + "tab":
+                parts.append("\t")
+            elif tag in (_W_NS + "br", _W_NS + "cr"):
+                parts.append("\n")
+            elif tag == _W_NS + "p":
+                parts.append(walk(child))
+                parts.append("\n")
+            elif tag == _W_NS + "tc":
+                parts.append(walk(child).strip())
+                parts.append(" | ")
+            elif tag == _W_NS + "tr":
+                parts.append(walk(child))
+                parts.append("\n")
+            else:
+                parts.append(walk(child))
+        return "".join(parts)
+    blocks = []
+    with zipfile.ZipFile(io.BytesIO(file_bytes)) as archive:
+        members = ["word/document.xml"] + sorted(
+            n for n in archive.namelist()
+            if re.match(r"word/(header|footer)\d*\.xml$", n))
+        for member in members:
+            try:
+                raw = archive.read(member)
+            except KeyError:
+                continue
+            try:
+                root = ET.fromstring(raw)
+            except Exception:
+                continue
+            blocks.append(walk(root))
+    text = "\n".join(blocks)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
 
 def extract_text_with_ocr(file_bytes: bytes, filename: str, *, inspection_case: bool = False) -> str:
     ext = os.path.splitext(filename)[1].lower()
@@ -4725,7 +4849,7 @@ def _library_deposit_summary(saved: int, skipped: int, folder_count: int, duplic
     """رسالة واحدة موحّدة لنتيجة الإيداع، سواء جاء الملف مرفوعًا أو من جلسة مراجعة محفوظة."""
     message = (f"تم استيراد {_ar_items(saved, 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} "
                f"داخل {_ar_items(folder_count, 'فولدر واحد', 'فولدرين', 'فولدرات', 'فولدرًا')} "
-               "إلى المكتبة كما هي في الأرشيف، بلا تعديل في أي ملف. الملفات بانتظار المراجعة والاعتماد البشري.")
+               "إلى المكتبة كما هي في الأرشيف، بلا تعديل في أي ملف. الاستيراد معتمد فور وصوله، والمساعد يقدر يشتغل عليه الآن.")
     if duplicates:
         message += f" ومنها {_ar_items(len(duplicates), 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} مطابق لملف موجود مسبقًا، وأُضيفت كلها كما طلبت."
     if replaced:
@@ -4756,46 +4880,84 @@ async def deposit_legal_reference(
     if not file or not file.filename:
         raise HTTPException(status_code=422, detail="اختر ملف المكتبة أولاً (ZIP أو أي ملف).")
 
-    file_bytes = await read_upload(file)
     filename = os.path.basename(str(file.filename or "").replace("\\", "/"))
     ext = os.path.splitext(filename)[1].lower()
     failures = []
-    entries = []   # (مسار الفولدر، اسم الملف، النص، الملف الأصلي)
+    duplicates = []
+    saved = skipped = 0
+    replaced = 0
+    folders = set()
 
     if ext == ".zip":
+        # الأرشيف يُكتب على القرص ثم يُقرأ عضوًا عضوًا: لا يُحمّل كله في الذاكرة.
+        stream = file.file
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        stream.seek(0)
+        if size > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=(
+                f"الملف ({filename}) أكبر من الحد المسموح ({MAX_UPLOAD_MB} ميجابايت). "
+                "يمكن رفع الحد بمتغير JIAS_MAX_UPLOAD_MB إن كان الجهاز يتحمل."))
+        temp_path = os.path.join(ZIP_STAGE_DIR, "deposit-" + secrets.token_hex(8) + ".zip")
+        os.makedirs(ZIP_STAGE_DIR, exist_ok=True)
         try:
-            with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
-                names = zip_document_names(zf)     # فحوص الأمان: العدد والحجم ونسبة الضغط والمسارات
-                for source in names:
-                    entries.append((_library_folder_of(source), os.path.basename(source), "",
-                                    safe_zip_read(zf, source)))
+            with open(temp_path, "wb") as out:
+                while True:
+                    chunk = stream.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            conn = sqlite3.connect(DB_NAME)
+            try:
+                if replace_old:
+                    replaced = _purge_legacy_deposits(conn)["deleted"]
+                with zipfile.ZipFile(temp_path) as zf:
+                    names = zip_document_names(zf)     # فحوص الأمان: العدد والحجم ونسبة الضغط والمسارات
+                    if not names:
+                        raise HTTPException(status_code=422, detail="لم يتم العثور على ملفات في الرفع.")
+                    planned = _collapse_library_root_folder(
+                        [(_library_folder_of(source), os.path.basename(source), "", b"") for source in names])
+                    for (folder, name, _text, _empty), source in zip(planned, names):
+                        payload = safe_zip_read(zf, source)
+                        _insert_library_entry(conn, folder, name, payload, duplicates)
+                        folders.add(folder)
+                        saved += 1
+                        del payload
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
         except zipfile.BadZipFile as exc:
             raise HTTPException(status_code=422, detail="ملف ZIP تالف أو غير مكتمل. أعد ضغط الملفات ثم حاول مجددًا.") from exc
+        finally:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
     else:
-        entries.append(("", filename, "", file_bytes))
+        file_bytes = await read_upload(file)
+        entries = _collapse_library_root_folder([("", filename, "", file_bytes)])
+        if not entries:
+            raise HTTPException(status_code=422, detail="لم يتم العثور على ملفات في الرفع.")
+        conn = sqlite3.connect(DB_NAME)
+        try:
+            if replace_old:
+                replaced = _purge_legacy_deposits(conn)["deleted"]
+            for folder, name, _text, payload in entries:
+                _insert_library_entry(conn, folder, name, payload, duplicates)
+                folders.add(folder)
+                saved += 1
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
-    entries = _collapse_library_root_folder(entries)
-    if not entries:
-        raise HTTPException(status_code=422, detail="لم يتم العثور على ملفات في الرفع.")
-
-    saved = skipped = 0
-    duplicates = []
-    replaced = 0
-    conn = sqlite3.connect(DB_NAME)
-    try:
-        if replace_old:
-            replaced = _purge_legacy_deposits(conn)["deleted"]
-        for folder, name, _text, payload in entries:
-            _insert_library_entry(conn, folder, name, payload, duplicates)
-            saved += 1
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
     _ensure_derived_ocr_worker()
-    folder_count = len({entry[0] for entry in entries})
+    folder_count = len(folders)
     return _library_deposit_summary(saved, skipped, folder_count, duplicates, failures, replaced)
 # ================= المساعد القضائي الموحد (قراءة واقتراح فقط، محلي) =================
 import assistant as _as
@@ -6117,6 +6279,7 @@ ZIP_REVIEW_PAGE_SIZE = max(5, min(int(os.environ.get("JIAS_ZIP_REVIEW_PAGE_SIZE"
 ZIP_REVIEW_EXCERPT_CHARS = max(60, min(int(os.environ.get("JIAS_ZIP_REVIEW_EXCERPT", "220")), 600))
 ZIP_REVIEW_MAX_MB = max(1, int(float(os.environ.get("JIAS_ZIP_REVIEW_MAX_MB", str(MAX_UPLOAD_MB)))))
 ZIP_REVIEW_MAX_BYTES = ZIP_REVIEW_MAX_MB * 1024 * 1024
+ZIP_STREAM_RAM_MARGIN_BYTES = 512 * 1024 * 1024   # هامش الذاكرة المطلوب فوق حجم الأرشيف
 _ZIP_TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
@@ -6170,46 +6333,56 @@ def _excerpt(text: str, limit: int = ZIP_REVIEW_EXCERPT_CHARS) -> str:
     return flat[:limit] + ("…" if len(flat) > limit else "")
 
 
-def stage_zip_archive(payload: bytes, filename: str) -> dict:
-    """يحفظ الأرشيف كما هو ويحصي ملفاته. لا استخراج نص ولا تعديل: ملخص فقط."""
+def _stage_paths_new(filename: str) -> tuple:
+    """مجلد جلسة مراجعة جديد باسم عشوائي، ومسار الأرشيف داخله."""
     _zip_stage_cleanup()
     token = secrets.token_hex(16)
-    folder, archive_path, docs_path, meta_path = _zip_stage_paths(token)
+    folder, archive_path, _, _ = _zip_stage_paths(token)
     os.makedirs(folder, exist_ok=True)
+    return token, folder, archive_path
+
+
+def _stage_archive_path(archive_path: str, token: str, filename: str, byte_size: int) -> dict:
+    """يحصي ملفات الأرشيف من الملف المحفوظ على القرص، عضوًا عضوًا: الأرشيف كله لا يدخل الذاكرة."""
+    _, _, docs_path, meta_path = _zip_stage_paths(token)
+    total = 0
+    folder_count = set()
+    duplicate_matches = 0
+    conn = sqlite3.connect(DB_NAME)
     try:
-        with open(archive_path, "wb") as fh:
-            fh.write(payload)
-        total = 0
-        folder_count = set()
-        duplicate_matches = 0
-        conn = sqlite3.connect(DB_NAME)
-        try:
-            with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-                names = zip_document_names(archive)     # فحوص الأمان: العدد والحجم ونسبة الضغط والمسارات
-                if not names:
-                    raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي ملفات.")
-                with open(docs_path, "w", encoding="utf-8") as out:
-                    for source in names:
-                        member = safe_zip_read(archive, source)
-                        digest = hashlib.sha256(member).hexdigest()
-                        matches = _asis_duplicate_matches(conn, digest)
-                        if matches:
-                            duplicate_matches += 1
-                        out.write(json.dumps({"source": source, "size": len(member),
-                                              "sha256": digest, "duplicate_matches": matches},
-                                             ensure_ascii=False) + "\n")
-                        total += 1
-                        folder_count.add(_library_folder_of(source))
-        finally:
-            conn.close()
-        if not total:
-            raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي ملفات.")
-        meta = {"filename": str(filename or ""), "byte_size": len(payload), "total": total,
-                "folder_count": len(folder_count), "duplicate_matches": duplicate_matches,
-                "failures": [], "created_at": datetime.now().isoformat(timespec="seconds")}
-        with open(meta_path, "w", encoding="utf-8") as fh:
-            json.dump(meta, fh, ensure_ascii=False)
-        return {"token": token, **meta}
+        with zipfile.ZipFile(archive_path) as archive:
+            names = zip_document_names(archive)     # فحوص الأمان: العدد والحجم ونسبة الضغط والمسارات
+            if not names:
+                raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي ملفات.")
+            with open(docs_path, "w", encoding="utf-8") as out:
+                for source in names:
+                    member = safe_zip_read(archive, source)
+                    digest = hashlib.sha256(member).hexdigest()
+                    matches = _asis_duplicate_matches(conn, digest)
+                    if matches:
+                        duplicate_matches += 1
+                    out.write(json.dumps({"source": source, "size": len(member),
+                                          "sha256": digest, "duplicate_matches": matches},
+                                         ensure_ascii=False) + "\n")
+                    total += 1
+                    folder_count.add(_library_folder_of(source))
+                    del member
+    finally:
+        conn.close()
+    if not total:
+        raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي ملفات.")
+    meta = {"filename": str(filename or ""), "byte_size": int(byte_size or 0), "total": total,
+            "folder_count": len(folder_count), "duplicate_matches": duplicate_matches,
+            "failures": [], "created_at": datetime.now().isoformat(timespec="seconds")}
+    with open(meta_path, "w", encoding="utf-8") as fh:
+        json.dump(meta, fh, ensure_ascii=False)
+    return {"token": token, **meta}
+
+
+def _stage_guard(folder: str, work):
+    """ينفّذ التحضير، ويمسح مجلد الجلسة لو فشل، ويحوّل أخطاء الأرشيف لرسائل مفهومة."""
+    try:
+        return work()
     except HTTPException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -6219,6 +6392,37 @@ def stage_zip_archive(payload: bytes, filename: str) -> dict:
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
+
+
+def stage_zip_stream(stream, filename: str) -> dict:
+    """يكتب الرفع إلى قرص مؤقت قطعة قطعة، ثم يحصي ملفاته من القرص. الذاكرة ثابتة مهما كان حجم الأرشيف."""
+    token, folder, archive_path = _stage_paths_new(filename)
+
+    def work():
+        written = 0
+        stream.seek(0)
+        with open(archive_path, "wb") as out:
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                written += len(chunk)
+        return _stage_archive_path(archive_path, token, filename, written)
+
+    return _stage_guard(folder, work)
+
+
+def stage_zip_archive(payload: bytes, filename: str) -> dict:
+    """نفس التحضير لكن من بايتات جاهزة في الذاكرة (يبقى للاختبارات وللمسارات القديمة)."""
+    token, folder, archive_path = _stage_paths_new(filename)
+
+    def work():
+        with open(archive_path, "wb") as fh:
+            fh.write(payload)
+        return _stage_archive_path(archive_path, token, filename, len(payload))
+
+    return _stage_guard(folder, work)
 
 
 def zip_review_page(token: str, page: int = 1, page_size: int = 0) -> dict:
@@ -6326,13 +6530,13 @@ async def review_zip_archive(file: UploadFile = File(...)):
             f"أرشيف ZIP حجمه {size // (1024 * 1024)} ميجابايت، والحد الأقصى للمراجعة والرفع "
             f"{ZIP_REVIEW_MAX_MB} ميجابايت. قسّم المكتبة إلى أرشيفات أصغر (نحو 200 ملف أو 300 ميجابايت "
             "لكل أرشيف) وارفعها واحدًا بعد الآخر؛ الملفات التي رُفعت من قبل تُتخطى تلقائيًا فلن يتكرر شيء."))
+    # الأرشيف يُكتب على القرص أولًا ثم يُقرأ عضوًا عضوًا، فالمطلوب من الذاكرة هامش ثابت لا ثلاثة أمثال الحجم.
     free = _available_ram_bytes()
-    if free is not None and size * 3 > free:
+    if free is not None and size + ZIP_STREAM_RAM_MARGIN_BYTES > free:
         raise HTTPException(status_code=413, detail=(
             f"الذاكرة المتاحة الآن ({free // (1024 * 1024)} ميجابايت) لا تكفي لمراجعة أرشيف "
             f"({size // (1024 * 1024)} ميجابايت) بأمان. أغلق البرامج الأخرى أو قسّم الأرشيف إلى أجزاء أصغر."))
-    payload = await asyncio.to_thread(stream.read)
-    staged = await asyncio.to_thread(stage_zip_archive, payload, os.path.basename(file.filename))
+    staged = await asyncio.to_thread(stage_zip_stream, stream, os.path.basename(file.filename))
     page = zip_review_page(staged["token"], 1)
     page["notice"] = ("هذه قائمة مستندات الأرشيف ومقتطف من كل مستند. النص الكامل محفوظ في المنظومة "
                       "ويبقى كل سجل بانتظار مراجعة الأصل قبل الاعتماد.")
@@ -6520,6 +6724,62 @@ def _asis_insert_document(conn, *, folder: str, filename: str, payload: bytes,
     _derived_queue(conn, reference_id, source_id, filename)
     return {"id": reference_id, "source_id": source_id, "duplicate_matches": matches,
             "filename": filename, "folder": folder}
+
+
+_DERIVED_REQUEUE_LOCK = threading.Lock()
+_DERIVED_REQUEUE_LAST = [0.0]
+_DERIVED_REQUEUED_IDS = set()      # كل سجل يُعاد إدخاله مرة واحدة في تشغيل البرنامج
+
+
+def _requeue_missing_derived(conn=None) -> int:
+    """يُعيد الطابور للسجلات المستوردة كما هي التي لم يصل نصها بعد، فيُستخرج نصها بلا أي طلب من المستخدم."""
+    if not DERIVED_OCR_ENABLED:
+        return 0
+    now = time.time()
+    with _DERIVED_REQUEUE_LOCK:
+        if now - _DERIVED_REQUEUE_LAST[0] < 30:
+            return 0
+        _DERIVED_REQUEUE_LAST[0] = now
+    own = conn is None
+    if own:
+        conn = sqlite3.connect(DB_NAME)
+    queued = 0
+    try:
+        rows = conn.execute(
+            "SELECT id FROM reference_docs WHERE COALESCE(content,'')='' "
+            "AND COALESCE(import_mode,'')='as-is' ORDER BY id").fetchall()
+        for (ref_id,) in rows:
+            ref_id = int(ref_id)
+            row = conn.execute(
+                "SELECT status FROM reference_derived_text WHERE reference_id=? ORDER BY id DESC LIMIT 1",
+                (ref_id,)).fetchone()
+            status = str(row[0] or "") if row else ""
+            if status in ("ready", "pending"):
+                continue
+            if status in ("failed", "no_text", "unsupported", "no_file") and ref_id in _DERIVED_REQUEUED_IDS:
+                continue
+            _DERIVED_REQUEUED_IDS.add(ref_id)
+            source = conn.execute(
+                "SELECT id, filename FROM reference_sources WHERE reference_id=? ORDER BY id DESC LIMIT 1",
+                (ref_id,)).fetchone()
+            conn.execute("DELETE FROM reference_derived_text WHERE reference_id=? AND COALESCE(text,'')=''",
+                         (ref_id,))
+            _derived_queue(conn, ref_id, int(source[0]) if source else 0,
+                           str(source[1]) if source else "")
+            queued += 1
+        if queued:
+            conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+    finally:
+        if own:
+            conn.close()
+    if queued:
+        _ensure_derived_ocr_worker()
+    return queued
 
 
 def _derived_text_for_reference(reference_id: int) -> dict:

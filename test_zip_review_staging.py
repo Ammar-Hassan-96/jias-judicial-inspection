@@ -111,8 +111,9 @@ class ZipReviewStaging(unittest.TestCase):
 
     def test_limits_endpoint_reports_effective_values(self):
         limits = self.data["limits"]
-        self.assertEqual(limits["max_upload_mb"], 1024)
-        self.assertEqual(limits["zip_max_entries"], 500)
+        self.assertEqual(limits["max_upload_mb"], 4096)
+        self.assertEqual(limits["zip_max_entries"], 5000)
+        self.assertEqual(limits["zip_max_total_mb"], 20000)
         self.assertGreaterEqual(limits["review_page_size"], 5)
 
     def test_review_returns_names_and_sizes_only(self):

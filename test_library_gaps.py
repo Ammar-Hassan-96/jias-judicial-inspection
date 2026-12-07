@@ -135,7 +135,8 @@ class LibraryGaps(unittest.TestCase):
         item = self.data["derived_after"]["items"][0]
         self.assertEqual(item["status"], "ready", item)
         self.assertGreater(item["chars"], 180)
-        self.assertEqual(self.data["ref_text_still_empty"], "", "نص المرجع يبقى فارغًا")
+        # عمود نص المرجع يبقى فارغًا في القاعدة، لكن ما يُعرض للمستخدم هو النص المستخرج من الملف نفسه
+        self.assertTrue(str(self.data["ref_text_still_empty"]).strip(), "النص المعروض يأتي من الملف المحفوظ")
 
     def test_full_text_search_finds_deep_phrase(self):
         self.assertEqual(self.data["search_deep"]["count"], 1)

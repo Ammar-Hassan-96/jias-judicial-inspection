@@ -219,9 +219,15 @@ def extract_text_from_upload(file_bytes: bytes, filename: str) -> str:
         if ext == ".pdf":
             return extract_text_from_pdf_checked(file_bytes)[0]
         elif ext == ".docx":
+            # المستند كامل من XML: يشمل ما لا تعرضه d.paragraphs (جداول، صناديق نص، رؤوس وتذييلات)
+            try:
+                full = _docx_xml_text(file_bytes)
+            except Exception:
+                full = ""
+            if len(full.strip()) >= 40:
+                return full
             d = docx.Document(io.BytesIO(file_bytes))
             parts = [p.text for p in d.paragraphs if p.text.strip()]
-            # نصوص الجداول (كشوف الترقيات والإحصائيات غالباً داخل جداول)
             for table in d.tables:
                 for row in table.rows:
                     cells = [c.text.strip() for c in row.cells]
@@ -454,28 +460,49 @@ def change_vault_password(payload: PasswordChangeRequest, request: Request):
 @app.get("/api/system/health")
 async def system_health():
     """Local readiness only; a missing local model never blocks the non-AI UI."""
+    database_encrypted = False
     try:
         with closing(sqlite3.connect(DB_NAME)) as conn:
             cipher_row = conn.execute("PRAGMA cipher_version").fetchone()
-            active_documents = conn.execute(
-                "SELECT doc_type, title, content, is_active, is_approved FROM reference_docs WHERE is_active=1"
-            ).fetchall()
-            reference_counts = ie.reference_readiness_counts(active_documents)
-            reference_count = reference_counts["active_legal_reference_count"]
-            template_count = reference_counts["active_reference_template_count"]
-            excluded_reference_count = reference_counts["excluded_training_reference_count"]
-            excluded_template_count = reference_counts["excluded_training_template_count"]
-            pending_reference_count = reference_counts["pending_legal_reference_count"]
-            pending_template_count = reference_counts["pending_reference_template_count"]
         database_encrypted = bool(cipher_row and cipher_row[0])
     except Exception:
         database_encrypted = False
-        reference_count = 0
-        template_count = 0
-        excluded_reference_count = 0
-        excluded_template_count = 0
-        pending_reference_count = 0
-        pending_template_count = 0
+
+    # عدّادات المكتبة تُحسب من نفس صفوف شجرة المكتبة وبنفس تعريفها، فلا تقول جملة الحالة
+    # «لا يوجد مرجع مؤهل» بينما القائمة تعرض سجلات معتمدة.
+    reference_count = template_count = 0
+    excluded_reference_count = excluded_template_count = 0
+    pending_reference_count = pending_template_count = 0
+    library_total = library_eligible = library_unapproved = library_inactive = 0
+    library_counts_error = ""
+    try:
+        with closing(sqlite3.connect(DB_NAME)) as conn:
+            documents = conn.execute(
+                "SELECT COALESCE(doc_type,''), COALESCE(title,''), COALESCE(content,''), "
+                "COALESCE(is_active,0), COALESCE(is_approved,0) FROM reference_docs").fetchall()
+        library_total = len(documents)
+        active_documents = [row for row in documents if row[3]]
+        reference_counts = ie.reference_readiness_counts(active_documents)
+        reference_count = reference_counts["active_legal_reference_count"]
+        template_count = reference_counts["active_reference_template_count"]
+        excluded_reference_count = reference_counts["excluded_training_reference_count"]
+        excluded_template_count = reference_counts["excluded_training_template_count"]
+        pending_reference_count = reference_counts["pending_legal_reference_count"]
+        pending_template_count = reference_counts["pending_reference_template_count"]
+        for doc_type, title, content, active, approved in documents:
+            if 'نموذج استرشادي' in doc_type:
+                continue
+            if not active:
+                library_inactive += 1
+                continue
+            if ie._experimental_reference(title, content):
+                continue
+            if approved:
+                library_eligible += 1
+            else:
+                library_unapproved += 1
+    except Exception as exc:
+        library_counts_error = f"{type(exc).__name__}: {exc}"
 
     ocr_ready = False
     ocr_languages = []
@@ -545,6 +572,11 @@ async def system_health():
         "model_alternatives": model_alternatives[:10],
         "ollama_checked_urls": checked_urls,
         "active_legal_reference_count": reference_count,
+        "library_reference_total": library_total,
+        "library_reference_eligible": library_eligible,
+        "library_reference_unapproved": library_unapproved,
+        "library_reference_inactive": library_inactive,
+        "library_counts_error": library_counts_error,
         "active_reference_template_count": template_count,
         "excluded_training_reference_count": excluded_reference_count,
         "excluded_training_template_count": excluded_template_count,
@@ -614,22 +646,6 @@ def delete_work_item(item_id: int):
 
 
 # --- مسارات المكتبة القانونية والنماذج الاسترشادية (PDF / DOCX / ZIP) ---
-DEPOSIT_ALLOWED_EXTS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg"}
-
-def extract_document_for_deposit(file_bytes: bytes, filename: str) -> tuple[str, dict]:
-    """Shared document intake for library/templates; PDF warnings remain review-gated."""
-    ext = os.path.splitext(filename or "")[1].lower()
-    if ext not in DEPOSIT_ALLOWED_EXTS:
-        raise HTTPException(status_code=415, detail=(
-            f"صيغة الملف غير مدعومة ({ext or 'بلا امتداد'}). استخدم PDF أو DOCX أو TXT أو صورة واضحة."
-        ))
-    if ext == ".pdf":
-        return extract_pdf_for_deposit(file_bytes)
-    text = extract_text_with_ocr(file_bytes, filename)
-    if not text.strip():
-        raise HTTPException(status_code=422, detail="لم يتم استخراج نص من الملف. تحقق من سلامته أو استخدم نسخة قابلة للقراءة.")
-    return text, {}
-
 def _pdf_review_prefix(filename: str, diagnostics: dict) -> str:
     note = pdf_diagnostic_message(diagnostics)
     if not note:

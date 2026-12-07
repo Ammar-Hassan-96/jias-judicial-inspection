@@ -188,9 +188,33 @@ async def read_upload(f: UploadFile) -> bytes:
             f"({size // (1024*1024)} ميجابايت). أغلق برامج أخرى أو قسّم الملف إلى أجزاء."))
     return await asyncio.to_thread(stream.read)
 
-ZIP_MAX_ENTRIES = int(os.environ.get("JIAS_ZIP_MAX_ENTRIES", "500"))
-ZIP_MAX_TOTAL_BYTES = int(os.environ.get("JIAS_ZIP_MAX_TOTAL_MB", "4096")) * 1024 * 1024
+ZIP_MAX_ENTRIES = int(os.environ.get("JIAS_ZIP_MAX_ENTRIES", "5000"))
+ZIP_MAX_TOTAL_BYTES = int(os.environ.get("JIAS_ZIP_MAX_TOTAL_MB", "20000")) * 1024 * 1024
 ZIP_ALLOWED_EXTS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg"}   # للعرض فقط؛ الاستيراد يقبل أي امتداد
+
+def _decode_zip_name(info) -> str:
+    """اسم العضو كما كتبه صاحبه. الأرشيفات القديمة تكتب الأسماء بترميز cp437 فيظهر العربي مشوّهًا."""
+    name = info.filename
+    if info.flag_bits & 0x800:          # العلم الرسمي: الاسم UTF-8 كما هو
+        return name
+    for enc in ("utf-8", "cp1256"):
+        try:
+            fixed = name.encode("cp437").decode(enc)
+        except Exception:
+            continue
+        if fixed != name:
+            return fixed
+    return name
+
+def _zip_info(zf: "zipfile.ZipFile", name: str):
+    """يبحث عن العضو بالاسم المعروض، مع الرجوع للاسم الأصلي لو كان الاسم مُعاد فكّه."""
+    try:
+        return zf.getinfo(name)
+    except KeyError:
+        for item in zf.infolist():
+            if _decode_zip_name(item) == name:
+                return item
+        raise
 
 def zip_document_names(zf: "zipfile.ZipFile") -> list[str]:
     infos = [item for item in zf.infolist() if not item.is_dir()]
@@ -207,11 +231,11 @@ def zip_document_names(zf: "zipfile.ZipFile") -> list[str]:
             raise HTTPException(status_code=400, detail="ملفات ZIP المشفرة غير مدعومة هنا.")
         if item.file_size > MAX_UPLOAD_BYTES or (item.compress_size and item.file_size > item.compress_size * 120):
             raise HTTPException(status_code=413, detail="ملف مضغوط بحجم أو نسبة ضغط غير آمنة.")
-        names.append(item.filename)     # كل ملف في أرشيف العميل يدخل كما هو، بأي امتداد
+        names.append(_decode_zip_name(item))     # كل ملف في أرشيف العميل يدخل كما هو، بأي امتداد
     return names
 
 def safe_zip_read(zf: "zipfile.ZipFile", name: str) -> bytes:
-    info = zf.getinfo(name)
+    info = _zip_info(zf, name)
     if info.file_size > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail=f"الملف داخل الأرشيف ({name}) أكبر من الحد المسموح.")
     return zf.read(name)

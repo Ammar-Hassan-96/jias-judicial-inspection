@@ -121,9 +121,16 @@ def list_references():
         derived = {int(d[0]): str(d[1] or "") for d in cursor.execute(
             "SELECT reference_id, text FROM reference_derived_text WHERE status='ready' "
             "AND COALESCE(text,'') <> ''").fetchall()}
+        derived_status = {int(d[0]): str(d[1] or "") for d in cursor.execute(
+            "SELECT reference_id, status FROM reference_derived_text ORDER BY id").fetchall()}
     except Exception:
         derived = {}
+        derived_status = {}
     conn.close()
+    try:
+        _requeue_missing_derived()      # أي سجل بلا نص جاهز يدخل الطابور بمجرد فتح المكتبة
+    except Exception:
+        pass
     return {
         "references": [
             {
@@ -136,7 +143,8 @@ def list_references():
                 "is_active": bool(r[6]),
                 "approved": bool(r[7]),
                 "folder_path": r[9] or "",
-                "content_length": r[10] or 0,
+                "content_length": (len(r[8] or "") or len(derived.get(int(r[0]), ""))),
+                "derived_status": derived_status.get(int(r[0]), ""),
                 "doc_code": r[11] or "",
                 "import_mode": r[12] or "",
                 "eligible_for_analysis": bool(r[6]) and bool(r[7]) and 'نموذج استرشادي' not in (r[1] or '') and not ie._experimental_reference(r[3], r[8]),
@@ -178,13 +186,26 @@ def get_reference_for_review(ref_id: int):
 
 @app.get("/api/references/{ref_id}/text")
 def get_reference_full_text(ref_id: int):
-    """النص الكامل لسجل مكتبة، لعرضه داخل الصفحة بدون اختصار."""
+    """النص الكامل لسجل مكتبة: النص المحفوظ، أو النص المستخرج من الملف المستورد كما هو."""
+    derived = ""
     with closing(sqlite3.connect(DB_NAME)) as conn:
         row = conn.execute(
             "SELECT title, content, folder_path FROM reference_docs WHERE id=?", (ref_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, "المرجع أو النموذج غير موجود.")
-    return {"id": ref_id, "title": row[0], "content": row[1] or "", "folder_path": row[2] or ""}
+        if not row:
+            raise HTTPException(404, "المرجع أو النموذج غير موجود.")
+        try:
+            rows = conn.execute(
+                "SELECT COALESCE(text,''), status FROM reference_derived_text "
+                "WHERE reference_id=? AND status='ready' ORDER BY id", (ref_id,)).fetchall()
+            derived = "\n".join(str(x[0]) for x in rows if str(x[0] or "").strip()).strip()
+        except Exception:
+            derived = ""
+    content = row[1] or ""
+    used_derived = (not content.strip()) and bool(derived)
+    return {"id": ref_id, "title": row[0], "content": content if content.strip() else derived,
+            "folder_path": row[2] or "", "derived": used_derived,
+            "chars": len(content if content.strip() else derived),
+            "source_note": ("النص مستخرج آليًا من الملف المحفوظ؛ الملف الأصلي هو المرجع." if used_derived else "")}
 
 
 @app.get("/api/references/{ref_id}/sources/{source_id}")

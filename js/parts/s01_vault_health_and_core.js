@@ -45,6 +45,16 @@ document.addEventListener("DOMContentLoaded", () => {
             const excludedTemplates = Number(data.excluded_training_template_count || 0);
             const pendingLegal = Number(data.pending_legal_reference_count || 0);
             const pendingTemplates = Number(data.pending_reference_template_count || 0);
+            // عدّادات المكتبة من نفس مصدر شجرة المكتبة، فلا تتناقض جملة الحالة مع القائمة
+            const libraryTotal = Number(data.library_reference_total || 0);
+            const libraryEligible = Number(data.library_reference_eligible || 0);
+            const libraryUnapproved = Number(data.library_reference_unapproved || 0);
+            const libraryInactive = Number(data.library_reference_inactive || 0);
+            const libraryNote = libraryEligible > 0
+                ? `${libraryEligible} معتمد بشريًا — يلزم التحقق من المصدر والسريان`
+                : libraryTotal > 0
+                    ? `المكتبة فيها ${libraryTotal} سجل؛ ${libraryUnapproved ? `${libraryUnapproved} بانتظار الاعتماد` : ""}${libraryUnapproved && libraryInactive ? " و" : ""}${libraryInactive ? `${libraryInactive} غير نشط` : ""}`
+                    : "لا يوجد سجل في المكتبة بعد";
             const modelState = data.model_status || (data.ollama_local_online ? (data.configured_model_installed ? "ready" : "model_missing") : "service_down");
             const installedModels = (data.installed_models || []).filter(Boolean);
             const checkedUrls = (data.ollama_checked_urls || []).join("، ");
@@ -62,7 +72,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 ["استخراج النص العربي OCR", data.ocr_arabic_ready, data.ocr_arabic_ready ? "جاهز" : "غير متاح"],
                 serviceRow, modelRow,
                 ["سبب اختيار النموذج", !!data.model_reason, data.model_reason ? `${data.model_mode === "manual" ? "يدوي" : "تلقائي"}: ${data.model_reason}` : "لم يُجرَ الفحص التلقائي بعد (النموذج الافتراضي)"],
-                ["المراجع القانونية", false, legalCount > 0 ? `${legalCount} معتمد بشريًا — يلزم التحقق من المصدر والسريان` : pendingLegal > 0 ? `${pendingLegal} بانتظار مراجعة النص ومقابلته بالأصل` : excludedLegal > 0 ? `استُبعد ${excludedLegal} ملف تدريبي أو تجريبي` : "لا يوجد مرجع معتمد للاستخدام"],
+                ["المراجع القانونية", libraryEligible > 0, libraryNote],
                 ["النماذج الاسترشادية", false, templateCount > 0 ? `${templateCount} معتمد بشريًا — يلزم التحقق من الملاءمة` : pendingTemplates > 0 ? `${pendingTemplates} بانتظار مراجعة النص ومقابلته بالأصل` : excludedTemplates > 0 ? `استُبعد ${excludedTemplates} نموذج تدريبي أو تجريبي` : "لا يوجد نموذج معتمد للتوليد"]
             ];
             systemHealthBox.innerHTML = rows.map(([label, ok, value]) =>
@@ -86,13 +96,9 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             const legalStatus = document.getElementById("legal-workspace-status");
             if (legalStatus) {
-                legalStatus.textContent = legalCount > 0
-                    ? `يوجد ${legalCount} مرجع مسجل الاعتماد البشري؛ تحقق من المصدر والسريان قبل الاستدلال`
-                    : pendingLegal > 0
-                        ? `يوجد ${pendingLegal} مرجع بانتظار المراجعة والاعتماد البشري`
-                    : excludedLegal > 0
-                        ? `لا يوجد مرجع مؤهل؛ استُبعد ${excludedLegal} مرجع تدريبي أو غير معتمد`
-                        : "لا يوجد مرجع مؤهل للاستدلال";
+                legalStatus.textContent = libraryEligible > 0
+                    ? `يوجد ${libraryEligible} مرجع مسجل الاعتماد البشري؛ تحقق من المصدر والسريان قبل الاستدلال`
+                    : libraryNote;
                 legalStatus.classList.remove("health-ready");
                 legalStatus.classList.add("health-review");
             }

@@ -86,7 +86,7 @@ with c:
     out["traversal_status"] = c.post("/api/legal/deposit", headers=h, files={"file": ("bad.zip", bad.getvalue(), "application/zip")}).status_code
     huge = io.BytesIO()
     with zipfile.ZipFile(huge, "w") as z:
-        for i in range(501):
+        for i in range(5001):        # الحد الافتراضي 5000 ملف؛ 5001 تتجاوزه فيُرفض الأرشيف كله
             z.writestr("مجلد/ملف-%d.txt" % i, "نص")
     out["too_many_status"] = c.post("/api/legal/deposit", headers=h, files={"file": ("huge.zip", huge.getvalue(), "application/zip")}).status_code
     out["count_after_rejects"] = len(c.get("/api/references/list", headers=h).json()["references"])
@@ -151,7 +151,8 @@ class LibraryFolders(unittest.TestCase):
         self.assertEqual(stored["filename"], "قانون السلطة القضائية 46 لسنة 1972.txt")
         self.assertEqual(stored["sha256"], stored["upload_sha256"])
         self.assertEqual(stored["bytes_sha256"], stored["upload_sha256"], "الملف المحفوظ هو نفسه المرفوع")
-        self.assertEqual(self.out["full_text"], "", "لا نص بديل مكان الملف")
+        # النص المعروض هو نص الملف نفسه مستخرجًا آليًا (الملف محفوظ بايتاته كما هي)
+        self.assertIn("المادة الأولى", self.out["full_text"], "النص الكامل يظهر من الملف المحفوظ")
 
     def test_archive_top_folder_with_other_name_is_kept(self):
         self.assertEqual(self.out["other_ref"], [{"title": "حكم 12 لسنة 2025.txt", "folder": "أرشيف 2025/أحكام"}])

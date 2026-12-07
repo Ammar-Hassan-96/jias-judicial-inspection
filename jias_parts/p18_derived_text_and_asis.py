@@ -172,6 +172,62 @@ def _asis_insert_document(conn, *, folder: str, filename: str, payload: bytes,
             "filename": filename, "folder": folder}
 
 
+_DERIVED_REQUEUE_LOCK = threading.Lock()
+_DERIVED_REQUEUE_LAST = [0.0]
+_DERIVED_REQUEUED_IDS = set()      # كل سجل يُعاد إدخاله مرة واحدة في تشغيل البرنامج
+
+
+def _requeue_missing_derived(conn=None) -> int:
+    """يُعيد الطابور للسجلات المستوردة كما هي التي لم يصل نصها بعد، فيُستخرج نصها بلا أي طلب من المستخدم."""
+    if not DERIVED_OCR_ENABLED:
+        return 0
+    now = time.time()
+    with _DERIVED_REQUEUE_LOCK:
+        if now - _DERIVED_REQUEUE_LAST[0] < 30:
+            return 0
+        _DERIVED_REQUEUE_LAST[0] = now
+    own = conn is None
+    if own:
+        conn = sqlite3.connect(DB_NAME)
+    queued = 0
+    try:
+        rows = conn.execute(
+            "SELECT id FROM reference_docs WHERE COALESCE(content,'')='' "
+            "AND COALESCE(import_mode,'')='as-is' ORDER BY id").fetchall()
+        for (ref_id,) in rows:
+            ref_id = int(ref_id)
+            row = conn.execute(
+                "SELECT status FROM reference_derived_text WHERE reference_id=? ORDER BY id DESC LIMIT 1",
+                (ref_id,)).fetchone()
+            status = str(row[0] or "") if row else ""
+            if status in ("ready", "pending"):
+                continue
+            if status in ("failed", "no_text", "unsupported", "no_file") and ref_id in _DERIVED_REQUEUED_IDS:
+                continue
+            _DERIVED_REQUEUED_IDS.add(ref_id)
+            source = conn.execute(
+                "SELECT id, filename FROM reference_sources WHERE reference_id=? ORDER BY id DESC LIMIT 1",
+                (ref_id,)).fetchone()
+            conn.execute("DELETE FROM reference_derived_text WHERE reference_id=? AND COALESCE(text,'')=''",
+                         (ref_id,))
+            _derived_queue(conn, ref_id, int(source[0]) if source else 0,
+                           str(source[1]) if source else "")
+            queued += 1
+        if queued:
+            conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+    finally:
+        if own:
+            conn.close()
+    if queued:
+        _ensure_derived_ocr_worker()
+    return queued
+
+
 def _derived_text_for_reference(reference_id: int) -> dict:
     conn = sqlite3.connect(DB_NAME)
     try:

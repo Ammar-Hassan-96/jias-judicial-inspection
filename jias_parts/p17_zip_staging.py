@@ -12,6 +12,7 @@ ZIP_REVIEW_PAGE_SIZE = max(5, min(int(os.environ.get("JIAS_ZIP_REVIEW_PAGE_SIZE"
 ZIP_REVIEW_EXCERPT_CHARS = max(60, min(int(os.environ.get("JIAS_ZIP_REVIEW_EXCERPT", "220")), 600))
 ZIP_REVIEW_MAX_MB = max(1, int(float(os.environ.get("JIAS_ZIP_REVIEW_MAX_MB", str(MAX_UPLOAD_MB)))))
 ZIP_REVIEW_MAX_BYTES = ZIP_REVIEW_MAX_MB * 1024 * 1024
+ZIP_STREAM_RAM_MARGIN_BYTES = 512 * 1024 * 1024   # هامش الذاكرة المطلوب فوق حجم الأرشيف
 _ZIP_TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
@@ -65,46 +66,56 @@ def _excerpt(text: str, limit: int = ZIP_REVIEW_EXCERPT_CHARS) -> str:
     return flat[:limit] + ("…" if len(flat) > limit else "")
 
 
-def stage_zip_archive(payload: bytes, filename: str) -> dict:
-    """يحفظ الأرشيف كما هو ويحصي ملفاته. لا استخراج نص ولا تعديل: ملخص فقط."""
+def _stage_paths_new(filename: str) -> tuple:
+    """مجلد جلسة مراجعة جديد باسم عشوائي، ومسار الأرشيف داخله."""
     _zip_stage_cleanup()
     token = secrets.token_hex(16)
-    folder, archive_path, docs_path, meta_path = _zip_stage_paths(token)
+    folder, archive_path, _, _ = _zip_stage_paths(token)
     os.makedirs(folder, exist_ok=True)
+    return token, folder, archive_path
+
+
+def _stage_archive_path(archive_path: str, token: str, filename: str, byte_size: int) -> dict:
+    """يحصي ملفات الأرشيف من الملف المحفوظ على القرص، عضوًا عضوًا: الأرشيف كله لا يدخل الذاكرة."""
+    _, _, docs_path, meta_path = _zip_stage_paths(token)
+    total = 0
+    folder_count = set()
+    duplicate_matches = 0
+    conn = sqlite3.connect(DB_NAME)
     try:
-        with open(archive_path, "wb") as fh:
-            fh.write(payload)
-        total = 0
-        folder_count = set()
-        duplicate_matches = 0
-        conn = sqlite3.connect(DB_NAME)
-        try:
-            with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-                names = zip_document_names(archive)     # فحوص الأمان: العدد والحجم ونسبة الضغط والمسارات
-                if not names:
-                    raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي ملفات.")
-                with open(docs_path, "w", encoding="utf-8") as out:
-                    for source in names:
-                        member = safe_zip_read(archive, source)
-                        digest = hashlib.sha256(member).hexdigest()
-                        matches = _asis_duplicate_matches(conn, digest)
-                        if matches:
-                            duplicate_matches += 1
-                        out.write(json.dumps({"source": source, "size": len(member),
-                                              "sha256": digest, "duplicate_matches": matches},
-                                             ensure_ascii=False) + "\n")
-                        total += 1
-                        folder_count.add(_library_folder_of(source))
-        finally:
-            conn.close()
-        if not total:
-            raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي ملفات.")
-        meta = {"filename": str(filename or ""), "byte_size": len(payload), "total": total,
-                "folder_count": len(folder_count), "duplicate_matches": duplicate_matches,
-                "failures": [], "created_at": datetime.now().isoformat(timespec="seconds")}
-        with open(meta_path, "w", encoding="utf-8") as fh:
-            json.dump(meta, fh, ensure_ascii=False)
-        return {"token": token, **meta}
+        with zipfile.ZipFile(archive_path) as archive:
+            names = zip_document_names(archive)     # فحوص الأمان: العدد والحجم ونسبة الضغط والمسارات
+            if not names:
+                raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي ملفات.")
+            with open(docs_path, "w", encoding="utf-8") as out:
+                for source in names:
+                    member = safe_zip_read(archive, source)
+                    digest = hashlib.sha256(member).hexdigest()
+                    matches = _asis_duplicate_matches(conn, digest)
+                    if matches:
+                        duplicate_matches += 1
+                    out.write(json.dumps({"source": source, "size": len(member),
+                                          "sha256": digest, "duplicate_matches": matches},
+                                         ensure_ascii=False) + "\n")
+                    total += 1
+                    folder_count.add(_library_folder_of(source))
+                    del member
+    finally:
+        conn.close()
+    if not total:
+        raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي ملفات.")
+    meta = {"filename": str(filename or ""), "byte_size": int(byte_size or 0), "total": total,
+            "folder_count": len(folder_count), "duplicate_matches": duplicate_matches,
+            "failures": [], "created_at": datetime.now().isoformat(timespec="seconds")}
+    with open(meta_path, "w", encoding="utf-8") as fh:
+        json.dump(meta, fh, ensure_ascii=False)
+    return {"token": token, **meta}
+
+
+def _stage_guard(folder: str, work):
+    """ينفّذ التحضير، ويمسح مجلد الجلسة لو فشل، ويحوّل أخطاء الأرشيف لرسائل مفهومة."""
+    try:
+        return work()
     except HTTPException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -114,6 +125,37 @@ def stage_zip_archive(payload: bytes, filename: str) -> dict:
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
+
+
+def stage_zip_stream(stream, filename: str) -> dict:
+    """يكتب الرفع إلى قرص مؤقت قطعة قطعة، ثم يحصي ملفاته من القرص. الذاكرة ثابتة مهما كان حجم الأرشيف."""
+    token, folder, archive_path = _stage_paths_new(filename)
+
+    def work():
+        written = 0
+        stream.seek(0)
+        with open(archive_path, "wb") as out:
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                written += len(chunk)
+        return _stage_archive_path(archive_path, token, filename, written)
+
+    return _stage_guard(folder, work)
+
+
+def stage_zip_archive(payload: bytes, filename: str) -> dict:
+    """نفس التحضير لكن من بايتات جاهزة في الذاكرة (يبقى للاختبارات وللمسارات القديمة)."""
+    token, folder, archive_path = _stage_paths_new(filename)
+
+    def work():
+        with open(archive_path, "wb") as fh:
+            fh.write(payload)
+        return _stage_archive_path(archive_path, token, filename, len(payload))
+
+    return _stage_guard(folder, work)
 
 
 def zip_review_page(token: str, page: int = 1, page_size: int = 0) -> dict:
@@ -221,13 +263,13 @@ async def review_zip_archive(file: UploadFile = File(...)):
             f"أرشيف ZIP حجمه {size // (1024 * 1024)} ميجابايت، والحد الأقصى للمراجعة والرفع "
             f"{ZIP_REVIEW_MAX_MB} ميجابايت. قسّم المكتبة إلى أرشيفات أصغر (نحو 200 ملف أو 300 ميجابايت "
             "لكل أرشيف) وارفعها واحدًا بعد الآخر؛ الملفات التي رُفعت من قبل تُتخطى تلقائيًا فلن يتكرر شيء."))
+    # الأرشيف يُكتب على القرص أولًا ثم يُقرأ عضوًا عضوًا، فالمطلوب من الذاكرة هامش ثابت لا ثلاثة أمثال الحجم.
     free = _available_ram_bytes()
-    if free is not None and size * 3 > free:
+    if free is not None and size + ZIP_STREAM_RAM_MARGIN_BYTES > free:
         raise HTTPException(status_code=413, detail=(
             f"الذاكرة المتاحة الآن ({free // (1024 * 1024)} ميجابايت) لا تكفي لمراجعة أرشيف "
             f"({size // (1024 * 1024)} ميجابايت) بأمان. أغلق البرامج الأخرى أو قسّم الأرشيف إلى أجزاء أصغر."))
-    payload = await asyncio.to_thread(stream.read)
-    staged = await asyncio.to_thread(stage_zip_archive, payload, os.path.basename(file.filename))
+    staged = await asyncio.to_thread(stage_zip_stream, stream, os.path.basename(file.filename))
     page = zip_review_page(staged["token"], 1)
     page["notice"] = ("هذه قائمة مستندات الأرشيف ومقتطف من كل مستند. النص الكامل محفوظ في المنظومة "
                       "ويبقى كل سجل بانتظار مراجعة الأصل قبل الاعتماد.")

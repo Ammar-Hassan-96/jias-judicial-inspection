@@ -109,7 +109,7 @@ def _library_deposit_summary(saved: int, skipped: int, folder_count: int, duplic
     """رسالة واحدة موحّدة لنتيجة الإيداع، سواء جاء الملف مرفوعًا أو من جلسة مراجعة محفوظة."""
     message = (f"تم استيراد {_ar_items(saved, 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} "
                f"داخل {_ar_items(folder_count, 'فولدر واحد', 'فولدرين', 'فولدرات', 'فولدرًا')} "
-               "إلى المكتبة كما هي في الأرشيف، بلا تعديل في أي ملف. الملفات بانتظار المراجعة والاعتماد البشري.")
+               "إلى المكتبة كما هي في الأرشيف، بلا تعديل في أي ملف. الاستيراد معتمد فور وصوله، والمساعد يقدر يشتغل عليه الآن.")
     if duplicates:
         message += f" ومنها {_ar_items(len(duplicates), 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} مطابق لملف موجود مسبقًا، وأُضيفت كلها كما طلبت."
     if replaced:
@@ -140,44 +140,82 @@ async def deposit_legal_reference(
     if not file or not file.filename:
         raise HTTPException(status_code=422, detail="اختر ملف المكتبة أولاً (ZIP أو أي ملف).")
 
-    file_bytes = await read_upload(file)
     filename = os.path.basename(str(file.filename or "").replace("\\", "/"))
     ext = os.path.splitext(filename)[1].lower()
     failures = []
-    entries = []   # (مسار الفولدر، اسم الملف، النص، الملف الأصلي)
+    duplicates = []
+    saved = skipped = 0
+    replaced = 0
+    folders = set()
 
     if ext == ".zip":
+        # الأرشيف يُكتب على القرص ثم يُقرأ عضوًا عضوًا: لا يُحمّل كله في الذاكرة.
+        stream = file.file
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        stream.seek(0)
+        if size > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=(
+                f"الملف ({filename}) أكبر من الحد المسموح ({MAX_UPLOAD_MB} ميجابايت). "
+                "يمكن رفع الحد بمتغير JIAS_MAX_UPLOAD_MB إن كان الجهاز يتحمل."))
+        temp_path = os.path.join(ZIP_STAGE_DIR, "deposit-" + secrets.token_hex(8) + ".zip")
+        os.makedirs(ZIP_STAGE_DIR, exist_ok=True)
         try:
-            with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
-                names = zip_document_names(zf)     # فحوص الأمان: العدد والحجم ونسبة الضغط والمسارات
-                for source in names:
-                    entries.append((_library_folder_of(source), os.path.basename(source), "",
-                                    safe_zip_read(zf, source)))
+            with open(temp_path, "wb") as out:
+                while True:
+                    chunk = stream.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            conn = sqlite3.connect(DB_NAME)
+            try:
+                if replace_old:
+                    replaced = _purge_legacy_deposits(conn)["deleted"]
+                with zipfile.ZipFile(temp_path) as zf:
+                    names = zip_document_names(zf)     # فحوص الأمان: العدد والحجم ونسبة الضغط والمسارات
+                    if not names:
+                        raise HTTPException(status_code=422, detail="لم يتم العثور على ملفات في الرفع.")
+                    planned = _collapse_library_root_folder(
+                        [(_library_folder_of(source), os.path.basename(source), "", b"") for source in names])
+                    for (folder, name, _text, _empty), source in zip(planned, names):
+                        payload = safe_zip_read(zf, source)
+                        _insert_library_entry(conn, folder, name, payload, duplicates)
+                        folders.add(folder)
+                        saved += 1
+                        del payload
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
         except zipfile.BadZipFile as exc:
             raise HTTPException(status_code=422, detail="ملف ZIP تالف أو غير مكتمل. أعد ضغط الملفات ثم حاول مجددًا.") from exc
+        finally:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
     else:
-        entries.append(("", filename, "", file_bytes))
+        file_bytes = await read_upload(file)
+        entries = _collapse_library_root_folder([("", filename, "", file_bytes)])
+        if not entries:
+            raise HTTPException(status_code=422, detail="لم يتم العثور على ملفات في الرفع.")
+        conn = sqlite3.connect(DB_NAME)
+        try:
+            if replace_old:
+                replaced = _purge_legacy_deposits(conn)["deleted"]
+            for folder, name, _text, payload in entries:
+                _insert_library_entry(conn, folder, name, payload, duplicates)
+                folders.add(folder)
+                saved += 1
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
-    entries = _collapse_library_root_folder(entries)
-    if not entries:
-        raise HTTPException(status_code=422, detail="لم يتم العثور على ملفات في الرفع.")
-
-    saved = skipped = 0
-    duplicates = []
-    replaced = 0
-    conn = sqlite3.connect(DB_NAME)
-    try:
-        if replace_old:
-            replaced = _purge_legacy_deposits(conn)["deleted"]
-        for folder, name, _text, payload in entries:
-            _insert_library_entry(conn, folder, name, payload, duplicates)
-            saved += 1
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
     _ensure_derived_ocr_worker()
-    folder_count = len({entry[0] for entry in entries})
+    folder_count = len(folders)
     return _library_deposit_summary(saved, skipped, folder_count, duplicates, failures, replaced)
