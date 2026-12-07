@@ -23,12 +23,17 @@ datas = [
     (os.path.join(BASE, "icon-192.png"), "."),
     (os.path.join(BASE, "icon-512.png"), "."),
     (os.path.join(BASE, "icon.ico"), "."),
-    (os.path.join(BASE, "digit_templates.json"), "."),
     (os.path.join(BASE, "js"), "js"),
     (os.path.join(BASE, "fonts"), "fonts"),
     (os.path.join(BASE, "jias_parts"), "jias_parts"),
     (os.path.join(BASE, "reference_seed"), "reference_seed"),
 ]
+
+# قوالب JSON في الجذر (أشكال الأرقام وغيرها) تُجمع آليًا مثل الوحدات: قالب جديد
+# يُضاف بلا تعديل هذا الملف. كان digit_templates.json مكتوبًا باليد، ونسي
+# table_digit_templates.json فكان سيصل للعميل بلا أشكال أرقام.
+for _tpl in sorted(glob.glob(os.path.join(BASE, "*.json"))):
+    datas.append((_tpl, "."))
 
 for doc in glob.glob(os.path.join(BASE, "*.txt")):
     name = os.path.basename(doc)

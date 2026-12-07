@@ -2293,6 +2293,16 @@ def _word_boxes_from_data(data):
     return boxes
 
 
+def _table_digit_refiner():
+    """قراءة الأرقام خليةً خلية إن كان القارئ متاحًا؛ وإلا يُبنى الجدول كما هو."""
+    try:
+        import table_digits
+        table_digits.TESSDATA_CONFIG = globals().get("_OCR_TESSDATA_CONFIG", "") or ""
+        return table_digits.refine_table
+    except Exception:
+        return None
+
+
 def _structured_page_text(img, data):
     """Rebuild the page's structure from the word boxes.
 
@@ -2309,7 +2319,8 @@ def _structured_page_text(img, data):
         boxes = _word_boxes_from_data(data)
         if not boxes:
             return "", {}
-        blocks = ocr_layout.build_blocks(np.array(img.convert("L")), boxes)
+        blocks = ocr_layout.build_blocks(np.array(img.convert("L")), boxes,
+                                         refine=_table_digit_refiner())
         if not blocks:
             return "", {}
         first = blocks[0]

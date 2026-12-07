@@ -150,12 +150,22 @@ window.reviewReference = async function(id) {
         dialog.dir = "rtl";
         dialog.style.cssText = "width:min(900px,94vw);max-height:90vh;border:1px solid #b9cbd0;border-radius:12px;padding:20px;color:#16323c;box-shadow:0 12px 50px #0005";
         const heading = document.createElement("h3"); heading.textContent = item.title || "مراجعة الملف";
+        // ملف لم يُستخرج نصه: النافذة كانت تقول «قارن النص المستخرج بالأصل» أمام صندوق فارغ،
+        // فيبدو كأن البرنامج فقد الملف بدل أن يرفض قراءته. تُقال هنا حالته وسببه بكلمات.
+        const derived = await fetch(`/api/references/${Number(id)}/derived-text`)
+            .then(r => (r.ok ? r.json() : null)).catch(() => null);
+        const failedNotes = (Array.isArray(derived?.items) ? derived.items : [])
+            .filter(x => ["failed", "no_text", "unsupported", "no_file"].includes(String(x?.status || "")))
+            .map(x => String(x?.note || "").trim()).filter(Boolean);
+        const noText = !String(item.content || "").trim();
         const note = document.createElement("p");
         note.textContent = item.experimental
             ? "هذا ملف تدريبي أو تجريبي؛ سيظل مستبعدًا من التحليل والتوليد."
-            : item.approved
-                ? "هذا السجل معتمد تلقائيًا منذ رفع الملف؛ الملف نفسه هو المرجع، و«إلغاء الاعتماد» متاح لو أردت استبعاده. لا حاجة لتسجيل اعتماد جديد."
-                : "قارن النص المستخرج بالأصل، وتحقق من الجهة والمصدر والسريان قبل تسجيل الاعتماد البشري. الاعتماد لا يثبت بذاته صحة القانون أو انطباقه.";
+            : (noText && failedNotes.length)
+                ? `لم يُستخرج نص من هذا الملف، فهو غير معتمد وغير قابل للاستشهاد. ${failedNotes.join(" ")} الملف الأصلي محفوظ كما رُفع، ويمكنك تنزيله من الأسفل.`
+                : item.approved
+                    ? "هذا السجل معتمد تلقائيًا منذ رفع الملف؛ الملف نفسه هو المرجع، و«إلغاء الاعتماد» متاح لو أردت استبعاده. لا حاجة لتسجيل اعتماد جديد."
+                    : "قارن النص المستخرج بالأصل، وتحقق من الجهة والمصدر والسريان قبل تسجيل الاعتماد البشري. الاعتماد لا يثبت بذاته صحة القانون أو انطباقه.";
         const textarea = document.createElement("textarea");
         textarea.readOnly = true; textarea.value = item.content || ""; textarea.dir = "auto";
         textarea.style.cssText = "width:100%;height:min(55vh,520px);box-sizing:border-box;white-space:pre-wrap;font:15px/1.8 system-ui;padding:12px;border:1px solid #cbd5d8;border-radius:8px";
