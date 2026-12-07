@@ -346,7 +346,7 @@ function renderLegalZipPage(panel,data,input){
     if(status){
         status.classList.remove("is-error");
         const failed=(data.failures||[]).length;
-        status.textContent=`الأرشيف «${data.filename}» يحتوي ${data.total} مستندًا. تُعرض الآن ${data.files.length} مستندًا (صفحة ${data.page} من ${data.pages}). النص الكامل محفوظ في المنظومة، ويبقى كل سجل بانتظار مراجعة الأصل قبل الاعتماد.`+(failed?` تعذر استخراج نص ${failed} مستندًا وسيُسجل للمراجعة اليدوية.`:"");
+        status.textContent=`الأرشيف «${data.filename}» يحتوي ${data.total} ملفًا. تُعرض الآن ${data.files.length} ملفًا (صفحة ${data.page} من ${data.pages}). يُستورد كل ملف كما هو بلا تعديل، وأي ملف مطابق لموجود يُضاف أيضًا.`;
     }
     const list=panel.querySelector(".legal-zip-list");
     if(list){
@@ -356,7 +356,7 @@ function renderLegalZipPage(panel,data,input){
                     <strong>${data.start_index+index}. ${escapeHtml(f.name)}</strong>
                     <span class="legal-zip-meta">${escapeHtml(f.type)} · ${Math.max(1,Math.round((f.size||0)/1024))} كيلوبايت · ${escapeHtml(f.folder||"جذر المكتبة")}</span>
                 </div>
-                <p class="legal-zip-excerpt">${escapeHtml(f.excerpt||"لا يوجد نص مستخرج من هذا المستند.")}</p>
+                ${f.duplicate_matches?`<p class="legal-zip-excerpt">مطابق لملف موجود مسبقًا (${f.duplicate_matches}) — سيُضاف أيضًا.</p>`:""}
             </article>`).join("");
     }
     const pager=panel.querySelector(".legal-zip-pager");

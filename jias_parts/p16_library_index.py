@@ -191,6 +191,7 @@ def search_references_fulltext(q: str = "", folder: str = "", state: str = "", l
         rows = conn.execute(
             "SELECT id, doc_type, sub_category, title, COALESCE(folder_path,''), COALESCE(doc_code,''), "
             "content, COALESCE(search_blob,''), is_active, is_approved FROM reference_docs ORDER BY id DESC").fetchall()
+        derived = _derived_search_texts(conn)     # نص مشتق للبحث فقط، من جدول منفصل
     finally:
         conn.close()
     results = []
@@ -205,14 +206,15 @@ def search_references_fulltext(q: str = "", folder: str = "", state: str = "", l
                         "approved" if row[9] else "pending")
         if state and review_state != state:
             continue
-        blob = row[7] or _norm_search_text(" ".join([row[5], row[3], row[4], row[6]]))
+        blob = (row[7] or _norm_search_text(" ".join([row[5], row[3], row[4], row[6]]))) + " " + derived.get(int(row[0]), "")
         if tokens and not all(token in blob for token in tokens):
             continue
         hits = sum(blob.count(token) for token in tokens) if tokens else 0
         results.append({
             "id": row[0], "doc_type": row[1], "sub_category": row[2], "title": row[3],
             "folder_path": row[4], "doc_code": row[5],
-            "snippet": _match_snippet(row[6], tokens), "content_length": len(row[6] or ""),
+            "snippet": _match_snippet(row[6] or derived.get(int(row[0]), ""), tokens),
+            "content_length": len(row[6] or ""),
             "is_active": bool(row[8]), "approved": bool(row[9]),
             "experimental": experimental, "review_state": review_state,
             "match_count": hits,

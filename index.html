@@ -1331,6 +1331,7 @@
 4. تحديث المراجع القانونية
                 </button>
                 <button type="button" id="btn-legal-map" class="corr-secondary-btn">🗺️ خريطة المواد</button>
+                <button type="button" id="btn-legal-clear" class="corr-secondary-btn">5. تفريغ المكتبة</button>
             </div>
 
             <!-- نموذج 1 و 2: إيداع مرجع مفرد أو ملف ZIP -->
@@ -1349,8 +1350,13 @@
                     <textarea id="legal-word-review-text" rows="12" dir="auto" disabled style="width:100%;box-sizing:border-box;"></textarea>
                     <label><input type="checkbox" id="legal-word-review-confirm" disabled> راجعت أو صححت النص بمقابلته بملف Word الأصلي.</label>
                 </div>
+                <div id="legal-legacy-box" class="analysis-block warning-block" hidden style="margin:12px 0;">
+                    <strong>سجلات قديمة في المكتبة</strong>
+                    <p id="legal-legacy-note">هناك سجلات مودعة بالطريقة القديمة (نص مستخرج وعلامات وكود مُولّد).</p>
+                    <label><input type="checkbox" id="legal-replace-old"> احذف السجلات القديمة قبل الاستيراد (لا يمكن التراجع).</label>
+                </div>
                 <button type="button" id="btn-submit-legal-deposit" class="btn-primary-action">
-                    ⬆️ رفع الملفات إلى المكتبة
+                    ⬆️ استيراد الملفات إلى المكتبة كما هي
                 </button>
                 <div id="legal-deposit-status" class="legal-deposit-status" hidden role="status" aria-live="polite"></div>
             </div>
@@ -1395,6 +1401,21 @@
                         <div id="legal-references-container"></div>
                     </div>
                 </div>
+            </div>
+
+            <!-- تفريغ المكتبة: معاينة الأرقام أولًا، ثم عبارة تأكيد حرفية. لا يمس شيئًا خارج المكتبة. -->
+            <div id="legal-clear-pane" class="analysis-block warning-block" style="display: none; margin-bottom: 20px;">
+                <h3 class="promo-section-heading">تفريغ المكتبة بالكامل قبل إعادة الاستيراد</h3>
+                <div id="legal-clear-counts" style="font-size:14px;line-height:1.9;">جارٍ حساب ما سيُحذف…</div>
+                <div id="legal-clear-keeps" style="font-size:13px;color:#5b6b70;margin:8px 0 12px;"></div>
+                <div class="input-group">
+                    <label>للتأكيد اكتب العبارة بالحرف: <span id="legal-clear-phrase-label" style="color:#8a1c1c;font-weight:700;"></span></label>
+                    <input type="text" id="legal-clear-phrase" placeholder="اكتب عبارة التأكيد هنا" autocomplete="off">
+                </div>
+                <button type="button" id="btn-legal-clear-confirm" class="btn-primary-action" style="background-color:#8a1c1c;color:#fff;" disabled>
+                    🗑️ حذف كل مراجع المكتبة وملفاتها المحفوظة
+                </button>
+                <div id="legal-clear-status" class="legal-deposit-status" hidden role="status" aria-live="polite" style="margin-top:12px;"></div>
             </div>
 
             <!-- نموذج 4: تحديث المراجع القانونية (مقارنة الإصدارات وسريانها) -->

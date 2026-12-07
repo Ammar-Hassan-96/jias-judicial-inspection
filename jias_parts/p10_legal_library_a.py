@@ -86,56 +86,40 @@ def _library_top_folder(folder_path: str) -> str:
     return (folder_path or "").split("/")[0].strip()
 
 
-def _insert_library_entry(conn, folder: str, filename: str, text: str, payload: bytes, duplicates: list) -> bool:
-    """يسجل مستندًا واحدًا: بصمة التكرار أولًا، ثم الكود، ثم النص وفهرسه. يرجع True لو أُضيف."""
-    digest = hashlib.sha256(payload).hexdigest()
-    already = conn.execute(
-        "SELECT r.id, r.title, COALESCE(r.folder_path,''), COALESCE(r.doc_code,'') "
-        "FROM reference_sources s JOIN reference_docs r ON r.id = s.reference_id "
-        "WHERE s.sha256=? ORDER BY r.id LIMIT 1", (digest,)).fetchone()
-    if already:
-        duplicates.append({"filename": filename, "existing_id": already[0],
-                           "existing_title": already[1], "existing_folder": already[2],
-                           "existing_code": already[3]})
-        return False
-    title = _library_title(filename)
-    code = _next_doc_code(conn)
-    cursor = conn.execute(
-        "INSERT INTO reference_docs (doc_type, sub_category, title, content, folder_path, doc_code, search_blob) "
-        "VALUES ('مرجع قانوني مودع للمراجعة', ?, ?, ?, ?, ?, ?)",
-        (_library_top_folder(folder), title, str(text or ""), folder, code,
-         _library_search_blob(code, title, folder, str(text or ""))))
-    _insert_reference_sources(conn, cursor.lastrowid, [{
-        "filename": filename, "file_bytes": payload, "folder_path": folder}])
-    store_reference_units(conn, cursor.lastrowid, str(text or ""))
+def _insert_library_entry(conn, folder: str, filename: str, payload: bytes, duplicates: list) -> bool:
+    """يسجل مستندًا واحدًا كما هو: بايتاته واسمه ومساره، بلا نص مستخرج وبلا استبعاد مكرر.
+
+    القاعدة: ملف العميل يدخل كما هو. النسخة المطابقة لملف موجود تُضاف أيضًا، ويُسجَّل
+    عددها للعرض في ملخص الإيداع فقط.
+    """
+    filename = str(filename or "").replace("\\", "/").split("/")[-1]
+    entry = _asis_insert_document(
+        conn, folder=folder, filename=filename, payload=payload,
+        doc_type="مرجع قانوني مودع للمراجعة", sub_category=_library_top_folder(folder),
+        title=filename, content="", doc_code="")
+    if entry["duplicate_matches"]:
+        duplicates.append({"filename": filename, "matches": entry["duplicate_matches"],
+                           "existing_id": entry["id"], "existing_title": filename,
+                           "existing_folder": folder, "existing_code": ""})
     return True
 
 
-def _library_deposit_summary(saved: int, skipped: int, folder_count: int, duplicates: list, failures: list) -> dict:
+def _library_deposit_summary(saved: int, skipped: int, folder_count: int, duplicates: list,
+                             failures: list, replaced: int = 0) -> dict:
     """رسالة واحدة موحّدة لنتيجة الإيداع، سواء جاء الملف مرفوعًا أو من جلسة مراجعة محفوظة."""
-    if saved:
-        message = (f"تم رفع {_ar_items(saved, 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} "
-                   f"داخل {_ar_items(folder_count, 'فولدر واحد', 'فولدرين', 'فولدرات', 'فولدرًا')} "
-                   "إلى المكتبة كما هي في الأرشيف. الملفات بانتظار المراجعة والاعتماد البشري، ولم تُعتمد قانونيًا تلقائيًا.")
-    else:
-        message = "لم يُرفع أي ملف جديد: كل الملفات موجودة بالفعل في المكتبة."
-    if skipped and duplicates:
-        first = duplicates[0]
-        if skipped == 1:
-            counted = "ملف واحد مكرر"
-        elif skipped == 2:
-            counted = "ملفين مكررين"
-        elif skipped <= 10:
-            counted = f"{skipped} ملفات مكررة"
-        else:
-            counted = f"{skipped} ملفًا مكررًا"
-        message += (f" وتُخطّي {counted}: موجود بالفعل في المكتبة بالكود "
-                    f"{first['existing_code'] or '—'} ({first['existing_title']}).")
+    message = (f"تم استيراد {_ar_items(saved, 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} "
+               f"داخل {_ar_items(folder_count, 'فولدر واحد', 'فولدرين', 'فولدرات', 'فولدرًا')} "
+               "إلى المكتبة كما هي في الأرشيف، بلا تعديل في أي ملف. الملفات بانتظار المراجعة والاعتماد البشري.")
+    if duplicates:
+        message += f" ومنها {_ar_items(len(duplicates), 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} مطابق لملف موجود مسبقًا، وأُضيفت كلها كما طلبت."
+    if replaced:
+        message += f" وحُذف {_ar_items(replaced, 'سجل قديم واحد', 'سجلين قديمين', 'سجلات قديمة', 'سجلًا قديمًا')} قبل الاستيراد."
     if failures:
-        message += f" تعذر استخراج {len(failures)} ملف؛ راجع تفاصيل الملفات الفاشلة."
+        message += f" تعذر استخراج نص {len(failures)} ملف للبحث؛ الملفات نفسها محفوظة وتفتح عادةً."
     return {"status": "success", "message": message,
             "saved_count": saved, "skipped_count": skipped, "folder_count": folder_count,
-            "duplicates": duplicates[:20], "failed_count": len(failures), "failures": failures[:20]}
+            "duplicates": duplicates[:20], "failed_count": len(failures), "failures": failures[:20],
+            "replaced_count": replaced}
 
 
 @app.post("/api/legal/deposit")
@@ -146,70 +130,54 @@ async def deposit_legal_reference(
     review_confirmed: bool = Form(False),
     pdf_review_session_id: str = Form(""),
     zip_session_id: str = Form(""),
+    replace_old: bool = Form(False),
     request: Request = None
 ):
-    # الأرشيف الذي رُوجع مرة واحدة: يُودع من النسخة المحفوظة، بلا رفع ثانٍ
+    """إيداع المكتبة كما هي: الملف يدخل بايتاته واسمه ومساره، بلا نص ولا تعديل ولا استبعاد."""
+    # الأرشيف الذي رُفع مرة واحدة: يُستورد من النسخة المحفوظة، بلا رفع ثانٍ
     if zip_session_id.strip():
-        return await asyncio.to_thread(_deposit_staged_zip_session, zip_session_id.strip(), review_confirmed)
+        return await asyncio.to_thread(_deposit_staged_zip_session, zip_session_id.strip(), replace_old)
     if not file or not file.filename:
-        raise HTTPException(status_code=422, detail="اختر ملف المكتبة أولاً (PDF أو Word أو ZIP أو صورة).")
+        raise HTTPException(status_code=422, detail="اختر ملف المكتبة أولاً (ZIP أو أي ملف).")
 
     file_bytes = await read_upload(file)
-    ext = os.path.splitext(file.filename)[1].lower()
+    filename = os.path.basename(str(file.filename or "").replace("\\", "/"))
+    ext = os.path.splitext(filename)[1].lower()
     failures = []
     entries = []   # (مسار الفولدر، اسم الملف، النص، الملف الأصلي)
 
     if ext == ".zip":
         try:
             with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
-                documents = await _deposit_zip_documents(zf, reviewed_zip_texts_json, review_confirmed)
+                names = zip_document_names(zf)     # فحوص الأمان: العدد والحجم ونسبة الضغط والمسارات
+                for source in names:
+                    entries.append((_library_folder_of(source), os.path.basename(source), "",
+                                    safe_zip_read(zf, source)))
         except zipfile.BadZipFile as exc:
             raise HTTPException(status_code=422, detail="ملف ZIP تالف أو غير مكتمل. أعد ضغط الملفات ثم حاول مجددًا.") from exc
-        for document in documents:
-            folder = _library_folder_of(document["source"])
-            entries.append((folder, os.path.basename(document["source"]),
-                            document["text"], document["file_bytes"]))
     else:
-        if ext == ".pdf" and pdf_review_session_id.strip():
-            owner = request.headers.get("X-Vault-Token", "") if request else ""
-            text, diagnostics = await asyncio.to_thread(
-                _extract_deposit_pdf_with_review, file_bytes, file.filename,
-                pdf_review_session_id, owner)
-        elif ext == ".pdf":
-            text, diagnostics = await asyncio.to_thread(extract_pdf_for_deposit, file_bytes)
-        elif ext == ".docx" and reviewed_text.strip():
-            text, diagnostics = reviewed_text.strip(), {}
-        else:
-            text, diagnostics = await asyncio.to_thread(
-                extract_document_for_deposit, file_bytes, file.filename)
-        prefix = (_pdf_review_prefix(file.filename, diagnostics) if ext == ".pdf"
-                  else f"[ملف المصدر: {os.path.basename(file.filename)}؛ يلزم مراجعة الأصل قبل الاعتماد]\n\n")
-        entries.append(("", os.path.basename(file.filename), prefix + text, file_bytes))
+        entries.append(("", filename, "", file_bytes))
 
     entries = _collapse_library_root_folder(entries)
     if not entries:
-        raise HTTPException(status_code=422, detail="لم يتم العثور على ملفات مدعومة في الرفع.")
-    if not any(str(entry[2] or "").strip() for entry in entries):
-        detail = "لم يتم استخراج نص قابل للمراجعة من الملف."
-        if failures:
-            detail += " " + "؛ ".join(failures[:8])
-        raise HTTPException(status_code=422, detail=detail)
+        raise HTTPException(status_code=422, detail="لم يتم العثور على ملفات في الرفع.")
 
     saved = skipped = 0
     duplicates = []
+    replaced = 0
     conn = sqlite3.connect(DB_NAME)
     try:
-        for folder, filename, text, payload in entries:
-            if _insert_library_entry(conn, folder, filename, text, payload, duplicates):
-                saved += 1
-            else:
-                skipped += 1
+        if replace_old:
+            replaced = _purge_legacy_deposits(conn)["deleted"]
+        for folder, name, _text, payload in entries:
+            _insert_library_entry(conn, folder, name, payload, duplicates)
+            saved += 1
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
-
+    _ensure_derived_ocr_worker()
     folder_count = len({entry[0] for entry in entries})
-    return _library_deposit_summary(saved, skipped, folder_count, duplicates, failures)
+    return _library_deposit_summary(saved, skipped, folder_count, duplicates, failures, replaced)

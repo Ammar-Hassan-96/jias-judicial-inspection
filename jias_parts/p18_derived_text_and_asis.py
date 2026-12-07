@@ -1,0 +1,368 @@
+# -*- coding: utf-8 -*-
+"""استيراد «كما هو» + نص مشتق للبحث فقط.
+
+قاعدة العميل: ملفه يدخل كما هو. لا تنقية، ولا قص للامتداد، ولا سطور مضافة، ولا تخطي
+للمكرر، ولا نص بديل عند فشل الاستخراج. الملف نفسه هو المرجع، ويُحفظ بايتاته كما هي.
+
+النص الذي ينتج من OCR يُخزَّن في جدول منفصل (reference_derived_text) للبحث فقط:
+لا يمس المرجع ولا الملف، ولا يُستخدم للاستشهاد، ولا يظهر كأنه نص المرجع.
+"""
+import threading
+
+DERIVED_OCR_ENABLED = os.environ.get("JIAS_DERIVED_OCR", "1").strip().lower() not in ("0", "false", "no", "off", "")
+DERIVED_OCR_IDLE_SECONDS = max(5, int(os.environ.get("JIAS_DERIVED_OCR_IDLE_SECONDS", "20")))
+DERIVED_OCR_PAUSE_SECONDS = max(60, int(os.environ.get("JIAS_DERIVED_OCR_PAUSE_SECONDS", "600")))
+_DERIVED_OCR_LOCK = threading.Lock()
+_DERIVED_OCR_THREAD = None
+_DERIVED_OCR_PAUSE_UNTIL = [0.0]
+
+
+def _init_derived_text_table() -> None:
+    """جدول النص المشتق: للبحث وحده، منفصل تمامًا عن reference_docs.content."""
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS reference_derived_text (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reference_id INTEGER NOT NULL,
+                source_id INTEGER DEFAULT 0,
+                filename TEXT DEFAULT '',
+                text TEXT DEFAULT '',
+                search_text TEXT DEFAULT '',
+                status TEXT DEFAULT 'pending',
+                note TEXT DEFAULT '',
+                updated_at TEXT DEFAULT ''
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_derived_ref ON reference_derived_text(reference_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_derived_status ON reference_derived_text(status)")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _init_import_mode_column() -> None:
+    """عمود يميّز السجل المستورد «كما هو» عن السجلات القديمة التي فيها نص مستخرج وعلامات."""
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        try:
+            conn.execute("ALTER TABLE reference_docs ADD COLUMN import_mode TEXT DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
+        conn.commit()
+    finally:
+        conn.close()
+
+
+_LEGACY_MARKERS = ("[ملف المصدر:", "[تعذر استخراج النص", "[لم ينتج استخراج آلي")
+
+
+def _legacy_deposit_rows(conn) -> list:
+    """السجلات المودعة بالطريقة القديمة: نص مستخرج بعلامات، أو كود مُولّد، أو مسار مفلطح."""
+    rows = conn.execute(
+        "SELECT id, title, COALESCE(doc_code,''), COALESCE(folder_path,''), "
+        "COALESCE(import_mode,''), substr(COALESCE(content,''), 1, 160) FROM reference_docs ORDER BY id").fetchall()
+    out = []
+    for row in rows:
+        if (row[4] or "") == "as-is":
+            continue
+        head = row[5] or ""
+        if any(marker in head for marker in _LEGACY_MARKERS) or (row[2] or "").startswith("JIAS-"):
+            out.append({"id": row[0], "title": row[1], "doc_code": row[2], "folder_path": row[3]})
+    return out
+
+
+def _purge_legacy_deposits(conn) -> dict:
+    """يحذف السجلات القديمة وملفاتها المحفوظة فقط. لا يمس أي سجل مستورد كما هو."""
+    rows = _legacy_deposit_rows(conn)
+    ids = [row["id"] for row in rows]
+    for ref_id in ids:
+        conn.execute("DELETE FROM reference_sources WHERE reference_id = ?", (ref_id,))
+        for table in ("reference_units", "reference_derived_text"):
+            try:
+                conn.execute(f"DELETE FROM {table} WHERE reference_id = ?", (ref_id,))
+            except sqlite3.OperationalError:
+                pass
+        conn.execute("DELETE FROM reference_docs WHERE id = ?", (ref_id,))
+    return {"deleted": len(ids), "ids": ids}
+
+
+@app.get("/api/legal/legacy-deposits")
+def legacy_deposits_preview():
+    """معاينة ما سيُحذف لو أراد استبدال السجلات القديمة بالسجلات كما هي."""
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        rows = _legacy_deposit_rows(conn)
+    finally:
+        conn.close()
+    return {"count": len(rows), "sample": rows[:20]}
+
+
+@app.post("/api/legal/purge-legacy")
+def purge_legacy_deposits(confirm: bool = Form(False)):
+    if not confirm:
+        raise HTTPException(status_code=400, detail="أكّد حذف السجلات القديمة قبل التنفيذ.")
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        result = _purge_legacy_deposits(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return {"status": "success", "deleted": result["deleted"],
+            "message": f"حُذف {result['deleted']} سجلًا قديمًا وملفاته المحفوظة. المكتبة الآن للسجلات المستوردة كما هي."}
+
+
+def _derived_queue(conn, reference_id: int, source_id: int, filename: str) -> None:
+    conn.execute(
+        "INSERT INTO reference_derived_text (reference_id, source_id, filename, status, updated_at) "
+        "VALUES (?, ?, ?, 'pending', ?)",
+        (reference_id, source_id, str(filename or ""), datetime.now().isoformat(timespec="seconds")),
+    )
+
+
+def _asis_duplicate_matches(conn, digest: str) -> int:
+    """عدد النسخ المطابقة الموجودة بالفعل. رقم للعرض فقط: لا يمنع الإضافة ولا يستبعد ملفًا."""
+    try:
+        row = conn.execute("SELECT COUNT(*) FROM reference_sources WHERE sha256=?", (digest,)).fetchone()
+        return int(row[0] or 0) if row else 0
+    except Exception:
+        return 0
+
+
+def _asis_insert_document(conn, *, folder: str, filename: str, payload: bytes,
+                          doc_type: str, sub_category: str = "", title: str = "",
+                          content: str = "", doc_code: str = "", extra: dict | None = None) -> dict:
+    """يسجل ملفًا واحدًا كما هو: بايتاته واسمه ومساره، بلا أي تعديل أو اشتقاق للنص."""
+    payload = bytes(payload or b"")
+    if not payload:
+        raise HTTPException(status_code=422, detail="الملف فارغ ولا يمكن حفظه.")
+    filename = str(filename or "").replace("\\", "/").split("/")[-1]
+    folder = str(folder or "").replace("\\", "/").strip("/").strip()
+    digest = hashlib.sha256(payload).hexdigest()
+    matches = _asis_duplicate_matches(conn, digest)
+    title = str(title or filename or "ملف")
+    extra = dict(extra or {})
+    extra.setdefault("import_mode", "as-is")
+    # ملفه هو المرجع وعلى مسؤوليته: يدخل معتمدًا من لحظة الرفع، بلا زر اعتماد.
+    # النماذج الاسترشادية ليست نصًا قانونيًا ولا تُعتمد ولا تُستشهد بها.
+    if "نموذج استرشادي" not in str(doc_type or ""):
+        extra.setdefault("is_approved", 1)
+        extra.setdefault("is_active", 1)
+    columns = ["doc_type", "sub_category", "title", "content", "folder_path", "doc_code", "search_blob"]
+    values = [doc_type, sub_category or "", title, str(content or ""), folder, str(doc_code or ""),
+              _norm_search_text(" ".join([str(doc_code or ""), title, folder]))]
+    for column, value in extra.items():
+        columns.append(column)
+        values.append(value)
+    placeholders = ", ".join("?" for _ in columns)
+    cursor = conn.execute(
+        f"INSERT INTO reference_docs ({', '.join(columns)}) VALUES ({placeholders})", values)
+    reference_id = cursor.lastrowid
+    _insert_reference_sources(conn, reference_id, [{
+        "filename": filename, "file_bytes": payload, "folder_path": folder}])
+    row = conn.execute(
+        "SELECT id FROM reference_sources WHERE reference_id=? ORDER BY id DESC LIMIT 1",
+        (reference_id,)).fetchone()
+    source_id = int(row[0]) if row else 0
+    _derived_queue(conn, reference_id, source_id, filename)
+    return {"id": reference_id, "source_id": source_id, "duplicate_matches": matches,
+            "filename": filename, "folder": folder}
+
+
+def _derived_text_for_reference(reference_id: int) -> dict:
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        rows = conn.execute(
+            "SELECT filename, status, note, length(text) FROM reference_derived_text "
+            "WHERE reference_id=? ORDER BY id", (reference_id,)).fetchall()
+    finally:
+        conn.close()
+    return {"reference_id": reference_id, "items": [
+        {"filename": r[0], "status": r[1], "note": r[2], "chars": int(r[3] or 0)} for r in rows]}
+
+
+def _derived_search_texts(conn) -> dict:
+    """خريطة reference_id -> نص البحث المشتق، للبحث فقط."""
+    out = {}
+    try:
+        rows = conn.execute(
+            "SELECT reference_id, search_text FROM reference_derived_text "
+            "WHERE status='ready' AND COALESCE(search_text,'') <> ''").fetchall()
+    except Exception:
+        return out
+    for reference_id, text in rows:
+        out[int(reference_id)] = out.get(int(reference_id), "") + " " + str(text or "")
+    return out
+
+
+def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> None:
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        conn.execute(
+            "UPDATE reference_derived_text SET status=?, note=?, text=?, search_text=?, updated_at=? WHERE id=?",
+            (status, str(note or "")[:400], str(text or ""),
+             _norm_search_text(text) if text else "",
+             datetime.now().isoformat(timespec="seconds"), row_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _derived_ocr_once(limit: int = 1) -> int:
+    """يعالج عنصرًا واحدًا من الطابور: يقرأ الملف المحفوظ ويخزّن نصه المشتق فقط."""
+    if not DERIVED_OCR_ENABLED:
+        return 0
+    if time.time() < _DERIVED_OCR_PAUSE_UNTIL[0]:
+        return 0
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        rows = conn.execute(
+            "SELECT d.id, d.reference_id, d.filename, s.file_bytes "
+            "FROM reference_derived_text d LEFT JOIN reference_sources s ON s.id = d.source_id "
+            "WHERE d.status IN ('pending','retry') ORDER BY d.id LIMIT ?", (max(1, int(limit)),)).fetchall()
+    finally:
+        conn.close()
+    if not rows:
+        return 0
+    handled = 0
+    for row_id, reference_id, filename, payload in rows:
+        handled += 1
+        ext = os.path.splitext(str(filename or ""))[1].lower()
+        if not payload:
+            _derived_mark(row_id, "no_file", "الملف الأصلي غير موجود في المخزن")
+            continue
+        if ext not in DEPOSIT_ALLOWED_EXTS:
+            _derived_mark(row_id, "unsupported", f"لا يمكن استخراج نص من صيغة {ext or 'بلا امتداد'}")
+            continue
+        try:
+            text, _diagnostics = extract_document_for_deposit(bytes(payload), filename)
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                # Tesseract أو حزمة العربية غير متاحة: أوقف الطابور بدل تكرار الفشل على كل ملف
+                _derived_mark(row_id, "retry", str(exc.detail))
+                _DERIVED_OCR_PAUSE_UNTIL[0] = time.time() + DERIVED_OCR_PAUSE_SECONDS
+                break
+            _derived_mark(row_id, "failed", str(exc.detail))
+            continue
+        except Exception as exc:
+            _derived_mark(row_id, "failed", f"{type(exc).__name__}: {exc}")
+            continue
+        if not str(text or "").strip():
+            _derived_mark(row_id, "no_text", "لم ينتج استخراج آلي نصًا")
+            continue
+        _derived_mark(row_id, "ready", "", text)
+    return handled
+
+
+def _derived_ocr_loop() -> None:
+    while True:
+        try:
+            if _derived_ocr_once() == 0:
+                time.sleep(DERIVED_OCR_IDLE_SECONDS)
+        except Exception:
+            time.sleep(DERIVED_OCR_IDLE_SECONDS)
+
+
+def _ensure_derived_ocr_worker() -> None:
+    """يشغّل عامل OCR خلفيًا مرة واحدة، بلا إنترنت وبلا تعطيل الاستخدام."""
+    global _DERIVED_OCR_THREAD
+    if not DERIVED_OCR_ENABLED:
+        return
+    with _DERIVED_OCR_LOCK:
+        if _DERIVED_OCR_THREAD is not None and _DERIVED_OCR_THREAD.is_alive():
+            return
+        worker = threading.Thread(target=_derived_ocr_loop, name="jias-derived-ocr", daemon=True)
+        worker.start()
+        _DERIVED_OCR_THREAD = worker
+
+
+@app.get("/api/references/{ref_id}/derived-text")
+def get_derived_text(ref_id: int):
+    """حالة النص المشتق لسجل: للبحث فقط، وليس نص المرجع."""
+    return _derived_text_for_reference(ref_id)
+
+
+_init_derived_text_table()
+_init_import_mode_column()
+
+
+# ================= تفريغ المكتبة بأمان (قبل إعادة الاستيراد كما هو) =================
+CLEAR_LIBRARY_PHRASE = "حذف المكتبة"
+_LIBRARY_SCOPE = "doc_type = 'مرجع قانوني مودع للمراجعة'"   # المودَع فقط؛ لا يمس المرجع المبني داخل البرنامج ولا النماذج"
+
+
+def _library_counts(conn, include_templates: bool = False) -> dict:
+    where = "" if include_templates else f"WHERE {_LIBRARY_SCOPE}"
+    references = conn.execute(f"SELECT COUNT(*) FROM reference_docs {where}").fetchone()[0]
+    files = conn.execute(
+        f"SELECT COUNT(*) FROM reference_sources WHERE reference_id IN "
+        f"(SELECT id FROM reference_docs {where})").fetchone()[0]
+    templates = conn.execute(
+        "SELECT COUNT(*) FROM reference_docs WHERE doc_type LIKE '%نموذج استرشادي%'").fetchone()[0]
+    return {"references": int(references), "files": int(files), "templates": int(templates)}
+
+
+@app.get("/api/legal/clear-preview")
+def clear_library_preview():
+    """ما سيُحذف بالضبط قبل أي حذف، وما لن يُمس."""
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        counts = _library_counts(conn)
+    finally:
+        conn.close()
+    return {**counts,
+            "phrase": CLEAR_LIBRARY_PHRASE,
+            "keeps": ["المرجع المبني داخل البرنامج (التعليمات القضائية)", "النماذج الاسترشادية",
+                      "القضايا وسجلات الفحص", "المذكرات وصورها",
+                      "المراسلات", "الإحصاءات الشهرية", "النسخ الاحتياطية"]}
+
+
+@app.post("/api/legal/clear-library")
+def clear_library(confirm_text: str = Form("")):
+    """يحذف سجلات المكتبة وملفاتها المحفوظة فقط، بعد نسخة احتياطية مشفرة يتم التحقق منها.
+
+    لا يعمل إلا بعبارة التأكيد الحرفية، ولا يمس أي جدول خارج المكتبة.
+    لا خيار هنا للنماذج أو غيرها: ما خارج المكتبة لا يُحذف بأي حال.
+    """
+    if (confirm_text or "").strip() != CLEAR_LIBRARY_PHRASE:
+        raise HTTPException(status_code=400, detail=f'اكتب عبارة التأكيد بالحرف: «{CLEAR_LIBRARY_PHRASE}».')
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        counts = _library_counts(conn)
+        if not counts["references"]:
+            return {"status": "success", "deleted_references": 0, "deleted_files": 0,
+                    "backup": "", "message": "المكتبة فارغة أصلًا؛ لم يُحذف شيء."}
+        import secure_database
+        backup_dir = os.path.join(DATA_DIR, "backups")
+        os.makedirs(backup_dir, exist_ok=True)
+        backup_path = os.path.join(
+            backup_dir, f"JIAS_before_library_clear_{datetime.now():%Y%m%d_%H%M%S}.zip")
+        secure_database.create_encrypted_backup(DB_NAME, backup_path)
+        if not os.path.isfile(backup_path) or os.path.getsize(backup_path) < 1024:
+            raise HTTPException(status_code=500,
+                                detail="لم تكتمل النسخة الاحتياطية، فلم يُحذف شيء. أعد المحاولة.")
+        ids = [row[0] for row in conn.execute(f"SELECT id FROM reference_docs WHERE {_LIBRARY_SCOPE}").fetchall()]
+        for ref_id in ids:
+            conn.execute("DELETE FROM reference_sources WHERE reference_id = ?", (ref_id,))
+            for table in ("reference_units", "reference_derived_text"):
+                try:
+                    conn.execute(f"DELETE FROM {table} WHERE reference_id = ?", (ref_id,))
+                except sqlite3.OperationalError:
+                    pass
+            conn.execute("DELETE FROM reference_docs WHERE id = ?", (ref_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return {"status": "success",
+            "deleted_references": len(ids),
+            "deleted_files": counts["files"],
+            "backup": backup_path,
+            "message": (f"حُذف {len(ids)} سجلًا و{counts['files']} ملفًا محفوظًا من المكتبة فقط. "
+                        f"النسخة الاحتياطية قبل الحذف: {os.path.basename(backup_path)}. "
+                        "بقيت القضايا والفحوص والمذكرات والمراسلات والإحصاءات كما هي.")}

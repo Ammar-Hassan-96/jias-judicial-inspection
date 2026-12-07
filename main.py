@@ -24,6 +24,7 @@ PARTS = [
     "p15_memo_documents",
     "p16_library_index",
     "p17_zip_staging",
+    "p18_derived_text_and_asis",
     "p12_templates_list_and_static_serving"
 ]
 

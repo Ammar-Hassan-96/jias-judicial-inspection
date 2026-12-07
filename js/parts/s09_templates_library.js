@@ -64,8 +64,12 @@ if (btnSubmitTmplUpload) {
         } else if (res.ok) {
                 alert(uploadResultMessage(data));
                 const prevBox = document.getElementById("tmpl-sanitized-preview");
-                prevBox.style.display = "block";
-                prevBox.innerHTML = `<strong>معاينة النسخة المنقحة:</strong><p style="font-size:12px; color:#556368; margin-top:5px;">${escapeHtml(data.sanitized)}...</p>`;
+                if (data.sanitized) {
+                    prevBox.style.display = "block";
+                    prevBox.innerHTML = `<strong>معاينة النسخة المنقحة:</strong><p style="font-size:12px; color:#556368; margin-top:5px;">${escapeHtml(data.sanitized)}...</p>`;
+                } else {
+                    prevBox.style.display = "none";
+                }
                 if (document.getElementById("tmpl-target-doc")) document.getElementById("tmpl-target-doc").value = "";
                 if (document.getElementById("tmpl-topic-tags")) document.getElementById("tmpl-topic-tags").value = "";
                 document.getElementById("tmpl-raw-text").value = "";

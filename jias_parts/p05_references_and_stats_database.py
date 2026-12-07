@@ -115,8 +115,14 @@ async def upload_reference_batch(
 def list_references():
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    cursor.execute("SELECT id, doc_type, sub_category, title, substr(content, 1, 180), created_at, is_active, is_approved, content, folder_path, length(content), COALESCE(doc_code, '') FROM reference_docs ORDER BY id DESC")
+    cursor.execute("SELECT id, doc_type, sub_category, title, substr(content, 1, 180), created_at, is_active, is_approved, content, folder_path, length(content), COALESCE(doc_code, ''), COALESCE(import_mode, '') FROM reference_docs ORDER BY id DESC")
     rows = cursor.fetchall()
+    try:
+        derived = {int(d[0]): str(d[1] or "") for d in cursor.execute(
+            "SELECT reference_id, text FROM reference_derived_text WHERE status='ready' "
+            "AND COALESCE(text,'') <> ''").fetchall()}
+    except Exception:
+        derived = {}
     conn.close()
     return {
         "references": [
@@ -125,17 +131,19 @@ def list_references():
                 "doc_type": r[1],
                 "sub_category": r[2],
                 "title": r[3],
-                "snippet": r[4],
+                "snippet": (r[4] or derived.get(int(r[0]), "")[:180]),
                 "created_at": r[5],
                 "is_active": bool(r[6]),
                 "approved": bool(r[7]),
                 "folder_path": r[9] or "",
                 "content_length": r[10] or 0,
                 "doc_code": r[11] or "",
+                "import_mode": r[12] or "",
                 "eligible_for_analysis": bool(r[6]) and bool(r[7]) and 'نموذج استرشادي' not in (r[1] or '') and not ie._experimental_reference(r[3], r[8]),
                 "eligible_for_generation": bool(r[6]) and bool(r[7]) and 'نموذج استرشادي' in (r[1] or '') and not ie._experimental_reference(r[3], r[8]),
                 "experimental": ie._experimental_reference(r[3], r[8]),
-                "eligibility_note": ("سجل تدريبي أو تجريبي؛ مستبعد من الاستخدام الآلي"
+                "eligibility_note": ("مستورد كما هو؛ الملف نفسه هو المرجع" if (r[12] or "") == "as-is" else
+                                     "سجل تدريبي أو تجريبي؛ مستبعد من الاستخدام الآلي"
                                      if ie._experimental_reference(r[3], r[8]) else
                                      "غير نشط؛ لن يدخل في الاسترجاع" if not r[6] else
                                      "بانتظار مراجعة واعتماد بشري" if not r[7] else

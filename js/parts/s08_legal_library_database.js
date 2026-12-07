@@ -3,15 +3,18 @@ const btnLegalDepositSingle = document.getElementById("btn-legal-deposit-single"
 const btnLegalDepositZip = document.getElementById("btn-legal-deposit-zip");
 const btnLegalBrowse = document.getElementById("btn-legal-browse");
 const btnLegalUpdateChecker = document.getElementById("btn-legal-update-checker");
+const btnLegalClear = document.getElementById("btn-legal-clear");
 
 const legalDepositPane = document.getElementById("legal-deposit-pane");
 const legalBrowsePane = document.getElementById("legal-browse-pane");
 const legalUpdatePane = document.getElementById("legal-update-pane");
+const legalClearPane = document.getElementById("legal-clear-pane");
 
 function showLegalSection(section) {
     if (legalDepositPane) legalDepositPane.style.display = (section === "deposit") ? "block" : "none";
     if (legalBrowsePane) legalBrowsePane.style.display = (section === "browse") ? "block" : "none";
     if (legalUpdatePane) legalUpdatePane.style.display = (section === "update") ? "block" : "none";
+    if (legalClearPane) legalClearPane.style.display = (section === "clear") ? "block" : "none";
 }
 
 if (btnLegalDepositSingle) {
@@ -55,7 +58,6 @@ if (btnSubmitLegalDeposit) {
         }
         const zipState=file&&/\.zip$/i.test(file.name)?legalZipSession(fileInput):null;
         if(file&&/\.zip$/i.test(file.name)&&!zipState){alert("انتظر ظهور قائمة مستندات الأرشيف، ثم أعد اختيار الملف إن لم تظهر.");return;}
-        if(zipState&&!zipState.confirmed){alert("أكّد أولاً أنك راجعت قائمة مستندات الأرشيف ومقتطفاتها.");return;}
         const pdfReviewComplete=Boolean(file&&/\.pdf$/i.test(file.name)&&pdfReviewState?.fileName===file.name&&pdfReviewState.sessionId&&(pdfReviewState.candidates||[]).every(row=>pdfReviewState.decisions?.[row.page]));
         const wordReviewConfirmed=Boolean(document.getElementById("legal-word-review-confirm")?.checked&&document.getElementById("legal-word-review-text")?.value.trim());
 
@@ -65,6 +67,8 @@ if (btnSubmitLegalDeposit) {
         const fd = new FormData();
         // الأرشيف يُرفع مرة واحدة عند المراجعة، والإيداع يقرأ النسخة المحفوظة نفسها
         if(zipState){fd.append("zip_session_id",zipState.token);fd.append("review_confirmed","true");}
+        const replaceOld=document.getElementById("legal-replace-old");
+        if(replaceOld&&replaceOld.checked){fd.append("replace_old","true");}
         else{fd.append("file",file);}
         if(pdfReviewComplete)fd.append("pdf_review_session_id",pdfReviewState.sessionId);
         if(/\.docx$/i.test(file.name)&&wordReviewConfirmed)fd.append("reviewed_text",document.getElementById("legal-word-review-text").value);
@@ -93,7 +97,84 @@ if (btnSubmitLegalDeposit) {
             }
         } finally {
             btnSubmitLegalDeposit.disabled = false;
-            btnSubmitLegalDeposit.textContent = "⬆️ رفع الملفات إلى المكتبة";
+            btnSubmitLegalDeposit.textContent = "⬆️ استيراد الملفات إلى المكتبة كما هي";
+        }
+    });
+}
+
+// ---------- تفريغ المكتبة بالكامل: معاينة الأرقام ثم عبارة تأكيد حرفية ----------
+let legalClearPhrase = "";
+
+async function loadLegalClearPreview() {
+    const counts = document.getElementById("legal-clear-counts");
+    const keeps = document.getElementById("legal-clear-keeps");
+    const label = document.getElementById("legal-clear-phrase-label");
+    const phraseInput = document.getElementById("legal-clear-phrase");
+    const confirmBtn = document.getElementById("btn-legal-clear-confirm");
+    if (counts) counts.textContent = "جارٍ حساب ما سيُحذف…";
+    if (keeps) keeps.textContent = "";
+    if (confirmBtn) confirmBtn.disabled = true;
+    if (phraseInput) phraseInput.value = "";
+    try {
+        const res = await fetch("/api/legal/clear-preview");
+        const data = await res.json();
+        if (!res.ok) { showApiError(res); return; }
+        legalClearPhrase = String(data.phrase || "");
+        if (counts) {
+            counts.innerHTML = data.references
+                ? `سيُحذف <strong>${data.references}</strong> مرجعًا، ومعها <strong>${data.files}</strong> ملفًا محفوظًا (الملفات الأصلية كما رُفعت).`
+                : "المكتبة فارغة أصلًا؛ لا شيء يُحذف.";
+        }
+        if (keeps) keeps.textContent = "لن يُمس: " + (data.keeps || []).join("، ") + `. النماذج الاسترشادية عندك: ${data.templates}.`;
+        if (label) label.textContent = legalClearPhrase;
+        if (confirmBtn) confirmBtn.disabled = true;   // لا يتفعّل إلا بعبارة التأكيد الحرفية
+    } catch (err) {
+        if (counts) counts.textContent = "تعذر حساب ما سيُحذف: " + err;
+    }
+}
+
+if (btnLegalClear) {
+    btnLegalClear.addEventListener("click", () => {
+        showLegalSection("clear");
+        loadLegalClearPreview();
+    });
+}
+
+const legalClearPhraseInput = document.getElementById("legal-clear-phrase");
+if (legalClearPhraseInput) {
+    legalClearPhraseInput.addEventListener("input", () => {
+        const confirmBtn = document.getElementById("btn-legal-clear-confirm");
+        if (!confirmBtn) return;
+        const ready = legalClearPhraseInput.value.trim() === legalClearPhrase && legalClearPhrase !== "";
+        confirmBtn.disabled = !ready;
+    });
+}
+
+const btnLegalClearConfirm = document.getElementById("btn-legal-clear-confirm");
+if (btnLegalClearConfirm) {
+    btnLegalClearConfirm.addEventListener("click", async () => {
+        const statusBox = document.getElementById("legal-clear-status");
+        if (legalClearPhraseInput.value.trim() !== legalClearPhrase) return;
+        btnLegalClearConfirm.disabled = true;
+        btnLegalClearConfirm.textContent = "⏳ جارٍ أخذ نسخة احتياطية ثم الحذف...";
+        const fd = new FormData();
+        fd.append("confirm_text", legalClearPhraseInput.value.trim());
+        try {
+            const res = await fetch("/api/legal/clear-library", { method: "POST", body: fd });
+            const data = await res.json();
+            if (!res.ok) { showApiError(res); return; }
+            if (statusBox) {
+                statusBox.hidden = false;
+                statusBox.textContent = data.message || "تم تفريغ المكتبة.";
+            }
+            legalClearPhraseInput.value = "";
+            await loadLegalClearPreview();
+            await loadLegalReferencesList();
+        } catch (err) {
+            if (statusBox) { statusBox.hidden = false; statusBox.textContent = "تعذر الحذف: " + err; }
+        } finally {
+            btnLegalClearConfirm.textContent = "🗑️ حذف كل مراجع المكتبة وملفاتها المحفوظة";
+            btnLegalClearConfirm.disabled = true;
         }
     });
 }

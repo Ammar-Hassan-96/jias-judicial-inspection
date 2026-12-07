@@ -190,7 +190,7 @@ async def read_upload(f: UploadFile) -> bytes:
 
 ZIP_MAX_ENTRIES = int(os.environ.get("JIAS_ZIP_MAX_ENTRIES", "500"))
 ZIP_MAX_TOTAL_BYTES = int(os.environ.get("JIAS_ZIP_MAX_TOTAL_MB", "4096")) * 1024 * 1024
-ZIP_ALLOWED_EXTS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg"}
+ZIP_ALLOWED_EXTS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg"}   # للعرض فقط؛ الاستيراد يقبل أي امتداد
 
 def zip_document_names(zf: "zipfile.ZipFile") -> list[str]:
     infos = [item for item in zf.infolist() if not item.is_dir()]
@@ -207,8 +207,7 @@ def zip_document_names(zf: "zipfile.ZipFile") -> list[str]:
             raise HTTPException(status_code=400, detail="ملفات ZIP المشفرة غير مدعومة هنا.")
         if item.file_size > MAX_UPLOAD_BYTES or (item.compress_size and item.file_size > item.compress_size * 120):
             raise HTTPException(status_code=413, detail="ملف مضغوط بحجم أو نسبة ضغط غير آمنة.")
-        if os.path.splitext(name)[1].lower() in ZIP_ALLOWED_EXTS:
-            names.append(item.filename)
+        names.append(item.filename)     # كل ملف في أرشيف العميل يدخل كما هو، بأي امتداد
     return names
 
 def safe_zip_read(zf: "zipfile.ZipFile", name: str) -> bytes:

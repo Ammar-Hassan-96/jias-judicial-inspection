@@ -63,17 +63,64 @@ def _library_passage(r, text: str, page_no, question: str, label: str = "") -> d
     return passage
 
 
+_DOC_COLUMNS = ("SELECT id, doc_type, sub_category, title, content, effective_from, effective_to, "
+                "COALESCE(search_blob,'') FROM reference_docs ")
+
+
+def _derived_texts(conn) -> dict:
+    """نص مشتق جاهز للسجلات المستوردة كما هي: الملف الأصلي هو المرجع، ونصه للقراءة والبحث."""
+    out = {}
+    try:
+        rows = conn.execute(
+            "SELECT reference_id, text FROM reference_derived_text "
+            "WHERE status='ready' AND COALESCE(text,'') <> '' ORDER BY id").fetchall()
+    except Exception:
+        return out
+    for reference_id, text in rows:
+        key = int(reference_id)
+        out[key] = (out.get(key, "") + "\n" + str(text or "")).strip()
+    return out
+
+
+def _with_derived_text(rows, derived):
+    """يضع النص المشتق مكان النص الفارغ فقط؛ السجل الذي له نص محفوظ لا يُمس."""
+    if not derived:
+        return rows
+    out = []
+    for r in rows:
+        if not str(r[4] or "").strip():
+            text = derived.get(int(r[0]))
+            if text:
+                r = tuple(r)
+                r = r[:4] + (text,) + r[5:]
+        out.append(r)
+    return out
+
+
 def _docs_with_article(conn, number: str):
     """المراجع المعتمدة التي تحمل نص المادة المطلوبة برقمها (فحص في قاعدة البيانات لا في الترتيب)."""
     n = str(number)
     forms = [f"%مادة ({n})%", f"%مادة({n})%", f"%مادة {n}%", f"%مادة رقم {n}%",
              f"%المادة ({n})%", f"%المادة {n}%", f"%المادة رقم {n}%", f"%مادة ({n} %"]
     where = " OR ".join(["content LIKE ?"] * len(forms))
-    sql = ("SELECT id, doc_type, sub_category, title, content, effective_from, effective_to, "
-           "COALESCE(search_blob,'') FROM reference_docs WHERE is_active=1 AND is_approved=1 AND "
-           + reference_quality.sql_not_citable() + " AND (" + where + ") ORDER BY id DESC LIMIT "
-           + str(MAX_ARTICLE_DOCS))
-    return conn.execute(sql, forms).fetchall()
+    base = (_DOC_COLUMNS + "WHERE is_active=1 AND is_approved=1 AND "
+            + reference_quality.sql_not_citable())
+    rows = conn.execute(base + " AND (" + where + ") ORDER BY id DESC LIMIT "
+                       + str(MAX_ARTICLE_DOCS), forms).fetchall()
+    # السجلات المستوردة كما هي نصها في الجدول المشتق، فتُفحص بنفس صيغ رقم المادة.
+    try:
+        derived_ids = [int(x[0]) for x in conn.execute(
+            "SELECT DISTINCT reference_id FROM reference_derived_text WHERE status='ready' AND ("
+            + " OR ".join(["text LIKE ?"] * len(forms)) + ")", forms).fetchall()]
+    except Exception:
+        derived_ids = []
+    if derived_ids:
+        known = {int(r[0]) for r in rows}
+        marks = ", ".join("?" for _ in derived_ids)
+        extra_rows = conn.execute(base + f" AND id IN ({marks}) ORDER BY id DESC LIMIT "
+                                  + str(MAX_ARTICLE_DOCS), derived_ids).fetchall()
+        rows = rows + [r for r in extra_rows if int(r[0]) not in known]
+    return _with_derived_text(rows, _derived_texts(conn))
 
 
 def _doc_chunks(r):
@@ -151,6 +198,7 @@ async def judicial_assistant(request: Request):
             "SELECT id, doc_type, sub_category, title, content, effective_from, effective_to, "
             "COALESCE(search_blob,'') FROM reference_docs WHERE is_active=1 AND is_approved=1 AND "
             + reference_quality.sql_not_citable() + " ORDER BY id DESC LIMIT 400").fetchall()
+        lib_rows = _with_derived_text(lib_rows, _derived_texts(conn))
         # السؤال عن مادة بعينها: نص المادة نفسها أولًا، قبل أي ترتيب أو تقطيع.
         article_number = _as.retrieval.article_number(question)
         article_passages = []

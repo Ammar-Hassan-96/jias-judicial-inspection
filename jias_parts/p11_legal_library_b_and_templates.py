@@ -52,75 +52,59 @@ async def upload_guideline_template(
     pdf_review_session_id: str = Form(""),
     request: Request = None
 ):
-    parts = [raw_text.strip()] if raw_text.strip() else []
-    source_files = []
+    """إيداع النماذج كما هي: كل ملف سجل مستقل ببايتاته، بلا تنقية نصوص وبلا نص مستخرج."""
+    doc_role = target_doc_type.strip() or category
+    entries = []      # (اسم الملف، مسار الفولدر، البايتات)
     failures = []
     if file and file.filename:
         file_bytes = await read_upload(file)
-        ext = os.path.splitext(file.filename)[1].lower()
-        if ext == ".zip":
+        filename = os.path.basename(str(file.filename or "").replace("\\", "/"))
+        if os.path.splitext(filename)[1].lower() == ".zip":
             try:
                 with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
-                    documents = await _deposit_zip_documents(zf, reviewed_zip_texts_json, review_confirmed)
-                    for document in documents:
-                        source_files.append({
-                            "filename": document["source"],
-                            "file_bytes": document["file_bytes"],
-                        })
-                        parts.append(
-                            f"\n\n--- نموذج: {os.path.basename(document['source'])} ---\n{document['text']}")
+                    names = zip_document_names(zf)     # فحوص الأمان فقط
+                    for source in names:
+                        entries.append((os.path.basename(source), _library_folder_of(source),
+                                        safe_zip_read(zf, source)))
             except zipfile.BadZipFile as exc:
                 raise HTTPException(status_code=422, detail="ملف ZIP تالف أو غير مكتمل. أعد ضغط الملفات ثم حاول مجددًا.") from exc
         else:
-            if ext == ".pdf" and pdf_review_session_id.strip():
-                owner = request.headers.get("X-Vault-Token", "") if request else ""
-                text, diagnostics = await asyncio.to_thread(
-                    _extract_deposit_pdf_with_review, file_bytes, file.filename,
-                    pdf_review_session_id, owner)
-            elif ext == ".pdf":
-                text, diagnostics = await asyncio.to_thread(extract_pdf_for_deposit, file_bytes)
-            elif ext == ".docx" and reviewed_text.strip():
-                text, diagnostics = reviewed_text.strip(), {}
-            else:
-                text, diagnostics = await asyncio.to_thread(
-                    extract_document_for_deposit, file_bytes, file.filename)
-            source_files.append({"filename": file.filename, "file_bytes": file_bytes})
-            prefix = _pdf_review_prefix(file.filename, diagnostics) if ext == ".pdf" else f"[ملف المصدر: {os.path.basename(file.filename)}]\n\n"
-            parts.append(f"\n\n--- ملف: {os.path.basename(file.filename)} ---\n" + prefix + text)
+            entries.append((filename, "", file_bytes))
 
-    extracted = "\n\n".join(part for part in parts if part.strip()).strip()
-
-    if not extracted:
-        detail = "لم يتم العثور على نص قابل للمراجعة داخل الملفات. " + ("؛ ".join(failures[:8]) if failures else "اختر ملفًا صالحًا أو الصق النص.")
-        raise HTTPException(status_code=422, detail=detail)
-
-    # تنقية البيانات الخاصة واستبدالها بفراغات نمطية
-    sanitized_text = extracted
-    sanitized_text = re.sub(
-        r'(رقم\s+القضية|اسم\s+العضو|تاريخ\s+الواقعة|السيد\s+الأستاذ)[^\n]*',
-        lambda m: m.group(1) + ': «................»',
-        sanitized_text
-    )
-    sanitized_text = re.sub(r'\b\d{14}\b', '«........»', sanitized_text)  # أرقام قومية
-
-    doc_role = target_doc_type.strip() or category
     conn = sqlite3.connect(DB_NAME)
+    saved = 0
+    duplicates = []
     try:
-        cursor = conn.cursor()
-        cursor.execute("""
-            INSERT INTO reference_docs (doc_type, sub_category, title, content, topic_tags, target_doc_type)
-            VALUES ('نموذج استرشادي مودع للمراجعة', ?, ?, ?, ?, ?)
-        """, (category, f"نموذج: {doc_role}", sanitized_text, topic_tags, doc_role))
-        _insert_reference_sources(conn, cursor.lastrowid, source_files)
+        if raw_text.strip():
+            conn.execute(
+                "INSERT INTO reference_docs (doc_type, sub_category, title, content, topic_tags, target_doc_type) "
+                "VALUES ('نموذج استرشادي مودع للمراجعة', ?, ?, ?, ?, ?)",
+                (category, f"نموذج: {doc_role}", raw_text.strip(), topic_tags, doc_role))
+            saved += 1
+        for filename, folder, payload in entries:
+            entry = _asis_insert_document(
+                conn, folder=folder, filename=filename, payload=payload,
+                doc_type="نموذج استرشادي مودع للمراجعة", sub_category=category,
+                title=filename, content="",
+                extra={"topic_tags": topic_tags, "target_doc_type": doc_role})
+            if entry["duplicate_matches"]:
+                duplicates.append({"filename": filename, "matches": entry["duplicate_matches"],
+                                   "existing_id": entry["id"]})
+            saved += 1
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
-    message = "تم إيداع النموذج للمراجعة البشرية، وربطه بنوع المحرر وتنقية البيانات الخاصة. لم يُعتمد تلقائيًا."
-    if failures:
-        message += f" تعذر استخراج {len(failures)} ملف؛ راجع تفاصيل الملفات الفاشلة."
-    return {"status": "success", "message": message, "sanitized": sanitized_text[:400],
-            "failed_count": len(failures), "failures": failures[:20]}
 
+    if not saved:
+        raise HTTPException(status_code=422, detail="اختر ملفًا أو الصق نصًا لإيداع النموذج.")
+    _ensure_derived_ocr_worker()
+    message = (f"تم إيداع {_ar_items(saved, 'سجل واحد', 'سجلين', 'سجلات', 'سجلًا')} "
+               "كما هي بلا تعديل، وربطها بنوع المحرر. لم يُعتمد تلقائيًا.")
+    if duplicates:
+        message += f" ومنها {_ar_items(len(duplicates), 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} مطابق لموجود مسبقًا، وأُضيفت كلها."
+    return {"status": "success", "message": message, "sanitized": "",
+            "saved_count": saved, "duplicates": duplicates[:20],
+            "failed_count": len(failures), "failures": failures[:20]}

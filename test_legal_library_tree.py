@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""المكتبة القانونية: رفع ZIP بفولدراته، شجرة الفولدرات، النص الكامل، والقديم محفوظ في فرعه."""
+"""المكتبة القانونية: رفع ZIP بفولدراته، شجرة الفولدرات، والملف الأصلي كما هو، والقديم محفوظ في فرعه."""
 import json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,14 +27,17 @@ for title, folder in conn.execute("SELECT title, COALESCE(folder_path,'') FROM r
 conn.close()
 """.replace("__HERE__", repr(HERE))
 
-# 2) الرفع والاستعراض: ZIP بفولدرات متداخلة، النص الكامل، وتخطي المكرر، وفحوص أمان ZIP
+# 2) الرفع والاستعراض: ZIP بفولدرات متداخلة، الملف الأصلي كما هو، وفحوص أمان ZIP
 FLOW = """
-import io, json, sys, zipfile
+import hashlib, io, json, sys, zipfile
 sys.path.insert(0, __HERE__)
 from fastapi.testclient import TestClient
 import main
 c = TestClient(main.app)
 out = {}
+
+LAW_BYTES = ("المادة الأولى: يسري هذا القانون على القضاة. " * 20).encode("utf-8")
+
 with c:
     tok = c.post("/api/vault/setup-or-verify", json={"password": "Synthetic-Library-2026!"}).json()["token"]
     h = {"X-Vault-Token": tok}
@@ -42,31 +45,40 @@ with c:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         # الفولدر الأعلى اسمه نفس اسم المكتبة: يُشال وتُرفع محتوياته للجذر
-        z.writestr("المكتبة القانونية/القوانين/قانون السلطة القضائية 46 لسنة 1972.txt", "المادة الأولى: يسري هذا القانون على القضاة. " * 20)
+        z.writestr("المكتبة القانونية/القوانين/قانون السلطة القضائية 46 لسنة 1972.txt", LAW_BYTES)
         z.writestr("المكتبة القانونية/القوانين/قانون الإجراءات الجنائية.txt", "مادة تجريبية في الإجراءات. " * 20)
         z.writestr("المكتبة القانونية/التعليمات/تعليمات التفتيش/تعليمات 2019.txt", "تعليمات التفتيش القضائي. " * 20)
+        z.writestr("المكتبة القانونية/ملفات/نموذج قديم.docm", "امتداد غير شائع لكنه ملفه")
         z.writestr("ملف في جذر المكتبة.txt", "ملف في جذر الأرشيف. " * 20)
     payload = buf.getvalue()
     r = c.post("/api/legal/deposit", headers=h, files={"file": ("library.zip", payload, "application/zip")})
     out["deposit_status"] = r.status_code
     out["deposit"] = r.json()
     refs = c.get("/api/references/list", headers=h).json()["references"]
-    out["refs"] = [{"title": x["title"], "folder": x["folder_path"], "snippet_len": len(x["snippet"]),
-                    "content_length": x["content_length"]} for x in refs]
-    long_ref = max(refs, key=lambda x: x["content_length"])
-    out["full_text"] = c.get("/api/references/%d/text" % long_ref["id"], headers=h).json()["content"]
+    out["refs"] = [{"id": x["id"], "title": x["title"], "folder": x["folder_path"], "snippet_len": len(x["snippet"]),
+                    "content_length": x["content_length"], "doc_code": x["doc_code"],
+                    "import_mode": x["import_mode"]} for x in refs]
+    law = [x for x in refs if x["title"] == "قانون السلطة القضائية 46 لسنة 1972.txt"][0]
+    review = c.get("/api/references/%d/review" % law["id"], headers=h).json()
+    src = review["sources"][0]
+    out["stored"] = {"filename": src["filename"], "sha256": src["sha256"],
+                     "bytes_sha256": hashlib.sha256(
+                         c.get("/api/references/%d/sources/%d" % (law["id"], src["id"]), headers=h).content
+                     ).hexdigest(),
+                     "upload_sha256": hashlib.sha256(LAW_BYTES).hexdigest()}
+    out["full_text"] = c.get("/api/references/%d/text" % law["id"], headers=h).json()["content"]
     other = io.BytesIO()
     with zipfile.ZipFile(other, "w") as z:
         z.writestr("أرشيف 2025/أحكام/حكم 12 لسنة 2025.txt", "منطوق الحكم. " * 10)
     c.post("/api/legal/deposit", headers=h, files={"file": ("other.zip", other.getvalue(), "application/zip")})
     out["other_ref"] = [{"title": x["title"], "folder": x["folder_path"]}
                         for x in c.get("/api/references/list", headers=h).json()["references"]
-                        if x["title"] == "حكم 12 لسنة 2025"]
+                        if x["title"] == "حكم 12 لسنة 2025.txt"]
     again = c.post("/api/legal/deposit", headers=h, files={"file": ("library.zip", payload, "application/zip")})
     out["repeat"] = again.json()
     single = c.post("/api/legal/deposit", headers=h, files={"file": ("مرجع مفرد.txt", "نص المرجع المفرد. ".encode("utf-8"), "text/plain")})
     out["single"] = single.json()
-    single_refs = [x for x in c.get("/api/references/list", headers=h).json()["references"] if x["title"] == "مرجع مفرد"]
+    single_refs = [x for x in c.get("/api/references/list", headers=h).json()["references"] if x["title"] == "مرجع مفرد.txt"]
     out["single_ref"] = [{"folder": x["folder_path"], "content_length": x["content_length"]} for x in single_refs]
     bad = io.BytesIO()
     with zipfile.ZipFile(bad, "w") as z:
@@ -113,40 +125,51 @@ class LibraryFolders(unittest.TestCase):
     def test_zip_keeps_folder_structure_and_file_names(self):
         self.assertEqual(self.out["deposit_status"], 200, self.out["deposit"])
         by_title = {ref["title"]: ref for ref in self.out["refs"]}
-        self.assertEqual(by_title["قانون السلطة القضائية 46 لسنة 1972"]["folder"], "القوانين")
-        self.assertEqual(by_title["تعليمات 2019"]["folder"], "التعليمات/تعليمات التفتيش")
-        self.assertEqual(by_title["ملف في جذر المكتبة"]["folder"], "")
-        self.assertEqual(self.out["deposit"]["saved_count"], 4)
-        self.assertEqual(self.out["deposit"]["folder_count"], 3)
+        self.assertEqual(by_title["قانون السلطة القضائية 46 لسنة 1972.txt"]["folder"], "القوانين")
+        self.assertEqual(by_title["تعليمات 2019.txt"]["folder"], "التعليمات/تعليمات التفتيش")
+        self.assertEqual(by_title["ملف في جذر المكتبة.txt"]["folder"], "")
+        self.assertEqual(self.out["deposit"]["saved_count"], 5)
+        self.assertEqual(self.out["deposit"]["folder_count"], 4)   # الجذر + القوانين + التعليمات/تعليمات التفتيش + ملفات
 
-    def test_titles_drop_the_file_extension(self):
+    def test_file_name_is_kept_exactly_with_its_extension(self):
         titles = {ref["title"] for ref in self.out["refs"]}
-        self.assertIn("قانون الإجراءات الجنائية", titles)
-        self.assertFalse([t for t in titles if t.endswith(".txt")], titles)
+        self.assertIn("قانون الإجراءات الجنائية.txt", titles)
+        self.assertIn("نموذج قديم.docm", titles, "كل امتداد يدخل كما هو")
+        for ref in self.out["refs"]:
+            if ref["folder"].startswith("المكتبة") or ref["folder"] in ("القوانين", "التعليمات/تعليمات التفتيش", "ملفات"):
+                self.assertRegex(ref["title"], r"\.[A-Za-z0-9]+$", titles)
+
+    def test_no_generated_code_and_no_extracted_text(self):
+        for ref in self.out["refs"]:
+            if ref["import_mode"] == "as-is":
+                self.assertEqual(ref["doc_code"], "", "لا كود مُولّد في المرجع المستورد كما هو")
+                self.assertEqual(ref["content_length"], 0, "لا نص مستخرج ولا سطور مضافة")
+                self.assertEqual(ref["snippet_len"], 0)
+
+    def test_original_file_is_stored_byte_for_byte(self):
+        stored = self.out["stored"]
+        self.assertEqual(stored["filename"], "قانون السلطة القضائية 46 لسنة 1972.txt")
+        self.assertEqual(stored["sha256"], stored["upload_sha256"])
+        self.assertEqual(stored["bytes_sha256"], stored["upload_sha256"], "الملف المحفوظ هو نفسه المرفوع")
+        self.assertEqual(self.out["full_text"], "", "لا نص بديل مكان الملف")
 
     def test_archive_top_folder_with_other_name_is_kept(self):
-        self.assertEqual(self.out["other_ref"], [{"title": "حكم 12 لسنة 2025", "folder": "أرشيف 2025/أحكام"}])
+        self.assertEqual(self.out["other_ref"], [{"title": "حكم 12 لسنة 2025.txt", "folder": "أرشيف 2025/أحكام"}])
 
-    def test_full_text_is_reachable_and_not_truncated(self):
-        snippet = [r for r in self.out["refs"] if r["title"] == "قانون السلطة القضائية 46 لسنة 1972"][0]
-        self.assertLessEqual(snippet["snippet_len"], 180)          # القائمة تعرض مقتطفًا فقط
-        self.assertGreater(snippet["content_length"], 180)          # والنص الكامل محفوظ كاملًا
-        self.assertGreater(len(self.out["full_text"]), 180)
-        self.assertIn("المادة الأولى", self.out["full_text"])
-
-    def test_repeat_upload_is_skipped_not_duplicated(self):
-        self.assertEqual(self.out["repeat"]["saved_count"], 0)
-        self.assertEqual(self.out["repeat"]["skipped_count"], 4)
+    def test_repeat_upload_is_saved_again_not_skipped(self):
+        self.assertEqual(self.out["repeat"]["saved_count"], 5)
+        self.assertEqual(self.out["repeat"]["skipped_count"], 0, "المكرر مشكلة العميل، ولا يُستبعد ملف")
 
     def test_single_file_lands_at_library_root(self):
         self.assertEqual(self.out["single"]["saved_count"], 1)
         self.assertEqual(self.out["single_ref"][0]["folder"], "")
+        self.assertEqual(self.out["single_ref"][0]["content_length"], 0)
 
     def test_zip_safety_checks_still_apply(self):
         self.assertEqual(self.out["traversal_status"], 400)
         self.assertEqual(self.out["too_many_status"], 413)
-        # 4 من الأرشيف + المرجع المفرد + المرجع المزروع مع البرنامج، ولا شيء من الملفين المرفوضين
-        self.assertEqual(self.out["count_after_rejects"], self.out["baseline"] + 6)   # + ملف أرشيف «أرشيف 2025»
+        # 5 من الأرشيف + 5 في الرفع الثاني + المفرد + أرشيف «أرشيف 2025»، ولا شيء من الملفين المرفوضين
+        self.assertEqual(self.out["count_after_rejects"], self.out["baseline"] + 12)
 
 
 if __name__ == "__main__":

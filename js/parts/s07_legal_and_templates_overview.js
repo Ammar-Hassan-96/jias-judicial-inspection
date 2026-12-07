@@ -111,7 +111,7 @@ if (uploadGuidelineBtn && guidelineFileInput) {
 
 function referenceReviewButton(ref) {
     const id = Number(ref.id);
-    const status = ref.experimental ? "مستبعد كتدريبي/تجريبي" : ref.approved ? "اعتماد بشري مسجل" : "بانتظار مراجعة الأصل";
+    const status = (ref.import_mode === "as-is") ? "مستورد كما هو — الملف هو المرجع" : ref.experimental ? "مستبعد كتدريبي/تجريبي" : ref.approved ? "اعتماد بشري مسجل" : "بانتظار مراجعة الأصل";
     return `<span style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;">
         <small style="background:${ref.experimental ? "#fff0d8" : ref.approved ? "#e8f2ed" : "#f4f0e3"};color:${ref.experimental ? "#805b08" : ref.approved ? "#285b43" : "#765e22"};padding:4px 8px;border-radius:6px;font-weight:600;">${escapeHtml(status)}</small>
         <button type="button" onclick="window.reviewReference(${id})" style="background:#e7eff1;color:#16323c;border:1px solid #cbd5d8;padding:5px 10px;border-radius:6px;cursor:pointer;">مراجعة النص والاعتماد</button>

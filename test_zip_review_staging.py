@@ -49,26 +49,28 @@ with c:
     p3 = c.get(f"/api/document-review/zip-review/{token}", headers=h, params={"page": 3}).json()
     out["page3"] = {"count": len(p3.get("files") or []), "pages": p3.get("pages")}
 
-    # 3) الإيداع من الجلسة المحفوظة: بلا ملف مرفوع
-    dep = c.post("/api/legal/deposit", headers=h, data={"zip_session_id": token, "review_confirmed": "true"})
+    # 3) الإيداع من الجلسة المحفوظة: بلا ملف مرفوع، وبلا نص مستخرج
+    dep = c.post("/api/legal/deposit", headers=h, data={"zip_session_id": token})
     out["deposit_status"] = dep.status_code
     out["deposit"] = dep.json()
     after = c.get("/api/references/list", headers=h).json()["references"]
     out["saved_rows"] = len(after) - before
     out["codes"] = [row["doc_code"] for row in after if row["title"].startswith("مستند-")][:3]
+    out["content_lengths"] = sorted({row["content_length"] for row in after if row["title"].startswith("مستند-")})
+    out["modes"] = sorted({row["import_mode"] for row in after if row["title"].startswith("مستند-")})
     out["folders"] = sorted({row["folder_path"] for row in after if row["title"].startswith("مستند-")})[:3]
 
     # 4) الجلسة تُستهلك بعد الإيداع
-    again = c.post("/api/legal/deposit", headers=h, data={"zip_session_id": token, "review_confirmed": "true"})
+    again = c.post("/api/legal/deposit", headers=h, data={"zip_session_id": token})
     out["reuse_status"] = again.status_code
     out["reuse_detail"] = again.json().get("detail", "")
 
-    # 5) بلا تأكيد المراجعة: يُرفض ولا يدخل شيء
+    # 5) الإيداع من الجلسة لا يحتاج تأكيدًا ثانيًا: المراجعة اختيارية والملف يدخل كما هو
     token2 = c.post("/api/document-review/zip-review", headers=h,
                     files={"file": ("أرشيف-ثان.zip", make_zip(3, 600), "application/zip")}).json()["token"]
-    unconfirmed = c.post("/api/legal/deposit", headers=h, data={"zip_session_id": token2})
-    out["unconfirmed_status"] = unconfirmed.status_code
-    out["unconfirmed_detail"] = unconfirmed.json().get("detail", "")
+    direct = c.post("/api/legal/deposit", headers=h, data={"zip_session_id": token2})
+    out["direct_status"] = direct.status_code
+    out["direct_saved"] = direct.json().get("saved_count")
 
     # 6) أرشيف أكبر من حد المراجعة: رسالة عربية بالحد الفعلي
     main.ZIP_REVIEW_MAX_MB = 1
@@ -113,14 +115,14 @@ class ZipReviewStaging(unittest.TestCase):
         self.assertEqual(limits["zip_max_entries"], 500)
         self.assertGreaterEqual(limits["review_page_size"], 5)
 
-    def test_review_returns_summaries_not_full_text(self):
+    def test_review_returns_names_and_sizes_only(self):
         self.assertEqual(self.data["review_status"], 200)
         self.assertFalse(self.data["has_full_text"])
         self.assertEqual(self.data["review_total"], 120)
         self.assertEqual(self.data["review_page"]["count"], 40)
-        self.assertLessEqual(self.data["excerpt_len"], 221)
+        self.assertEqual(self.data["excerpt_len"], 0, "لا نص في المراجعة: الملف يدخل كما هو")
         first = self.data["first_file"]
-        for key in ("name", "size", "type", "excerpt", "folder", "chars"):
+        for key in ("name", "size", "type", "folder"):
             self.assertIn(key, first)
         self.assertEqual(first["type"], "txt")
         self.assertGreater(first["size"], 0)
@@ -140,14 +142,16 @@ class ZipReviewStaging(unittest.TestCase):
         self.assertEqual(self.data["deposit_status"], 200)
         self.assertEqual(self.data["saved_rows"], 120)
         self.assertEqual(self.data["deposit"]["saved_count"], 120)
-        self.assertTrue(all(code.startswith("JIAS-") for code in self.data["codes"]))
+        self.assertEqual(self.data["codes"], ["", "", ""], "لا كود مُولّد في المرجع المستورد كما هو")
+        self.assertEqual(self.data["content_lengths"], [0], "لا نص مستخرج مكان الملف")
+        self.assertEqual(self.data["modes"], ["as-is"])
 
     def test_session_is_single_use(self):
         self.assertEqual(self.data["reuse_status"], 404)
 
-    def test_unconfirmed_review_is_refused(self):
-        self.assertEqual(self.data["unconfirmed_status"], 400)
-        self.assertIn("أكد", self.data["unconfirmed_detail"])
+    def test_deposit_needs_no_second_confirmation(self):
+        self.assertEqual(self.data["direct_status"], 200)
+        self.assertEqual(self.data["direct_saved"], 3)
 
     def test_oversized_archive_gets_an_honest_arabic_message(self):
         self.assertEqual(self.data["over_status"], 413)

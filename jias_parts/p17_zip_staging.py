@@ -66,7 +66,7 @@ def _excerpt(text: str, limit: int = ZIP_REVIEW_EXCERPT_CHARS) -> str:
 
 
 def stage_zip_archive(payload: bytes, filename: str) -> dict:
-    """يحفظ الأرشيف ويستخرج نص كل مستند إلى ملف على القرص، ويعيد عدده فقط لا نصوصه."""
+    """يحفظ الأرشيف كما هو ويحصي ملفاته. لا استخراج نص ولا تعديل: ملخص فقط."""
     _zip_stage_cleanup()
     token = secrets.token_hex(16)
     folder, archive_path, docs_path, meta_path = _zip_stage_paths(token)
@@ -75,37 +75,33 @@ def stage_zip_archive(payload: bytes, filename: str) -> dict:
         with open(archive_path, "wb") as fh:
             fh.write(payload)
         total = 0
-        failures = []
         folder_count = set()
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            names = zip_document_names(archive)     # يرفض عدد الملفات أو الحجم الإجمالي برسالة عربية واضحة
-            if not names:
-                raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي مستندات مدعومة للإيداع.")
-            with open(docs_path, "w", encoding="utf-8") as out:
-                for source in names:
-                    member = safe_zip_read(archive, source)
-                    name = os.path.basename(source)
-                    ext = os.path.splitext(name)[1].lower()
-                    try:
-                        text, diagnostics = extract_document_for_deposit(member, name)
-                        prefix = (_pdf_review_prefix(name, diagnostics) if ext == ".pdf"
-                                  else f"[ملف المصدر: {name}؛ يلزم مراجعة الأصل قبل الاعتماد]\n\n")
-                        if not text.strip():
-                            text = "[لم ينتج استخراج آلي نصًا؛ راجع الملف الأصلي يدويًا]"
-                    except HTTPException as exc:
-                        text = f"[تعذر استخراج النص آليًا: {exc.detail}؛ راجع الملف الأصلي يدويًا]"
-                        prefix = f"[ملف المصدر: {name}]\n[حالة الاستخراج: تعذر؛ يلزم مراجعة الأصل]\n\n"
-                        failures.append(name)
-                    out.write(json.dumps({"source": source, "size": len(member),
-                                          "text": prefix + text.strip()},
-                                         ensure_ascii=False) + "\n")
-                    total += 1
-                    folder_count.add(_library_folder_of(source))
+        duplicate_matches = 0
+        conn = sqlite3.connect(DB_NAME)
+        try:
+            with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                names = zip_document_names(archive)     # فحوص الأمان: العدد والحجم ونسبة الضغط والمسارات
+                if not names:
+                    raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي ملفات.")
+                with open(docs_path, "w", encoding="utf-8") as out:
+                    for source in names:
+                        member = safe_zip_read(archive, source)
+                        digest = hashlib.sha256(member).hexdigest()
+                        matches = _asis_duplicate_matches(conn, digest)
+                        if matches:
+                            duplicate_matches += 1
+                        out.write(json.dumps({"source": source, "size": len(member),
+                                              "sha256": digest, "duplicate_matches": matches},
+                                             ensure_ascii=False) + "\n")
+                        total += 1
+                        folder_count.add(_library_folder_of(source))
+        finally:
+            conn.close()
         if not total:
-            raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي مستندات مدعومة للإيداع.")
+            raise HTTPException(status_code=422, detail="ملف ZIP لا يحتوي ملفات.")
         meta = {"filename": str(filename or ""), "byte_size": len(payload), "total": total,
-                "folder_count": len(folder_count), "failures": failures[:200],
-                "created_at": datetime.now().isoformat(timespec="seconds")}
+                "folder_count": len(folder_count), "duplicate_matches": duplicate_matches,
+                "failures": [], "created_at": datetime.now().isoformat(timespec="seconds")}
         with open(meta_path, "w", encoding="utf-8") as fh:
             json.dump(meta, fh, ensure_ascii=False)
         return {"token": token, **meta}
@@ -121,7 +117,7 @@ def stage_zip_archive(payload: bytes, filename: str) -> dict:
 
 
 def zip_review_page(token: str, page: int = 1, page_size: int = 0) -> dict:
-    """صفحة واحدة من قائمة المستندات: الاسم والحجم والنوع ومقتطف قصير، بلا النص الكامل."""
+    """صفحة واحدة من قائمة الملفات: الاسم والحجم والنوع والمسار، بلا أي نص."""
     meta = _zip_stage_meta(token)
     _, _, docs_path, _ = _zip_stage_paths(token)
     size = page_size or ZIP_REVIEW_PAGE_SIZE
@@ -146,27 +142,30 @@ def zip_review_page(token: str, page: int = 1, page_size: int = 0) -> dict:
                 "name": name,
                 "source": row.get("source") or name,
                 "folder": _library_folder_of(str(row.get("source") or "")),
-                "type": os.path.splitext(name)[1].lower().lstrip(".") or "غير معروف",
+                "type": os.path.splitext(name)[1].lower().lstrip(".") or "بلا امتداد",
                 "size": int(row.get("size") or 0),
-                "excerpt": _excerpt(row.get("text") or ""),
-                "chars": len(str(row.get("text") or "")),
+                "duplicate_matches": int(row.get("duplicate_matches") or 0),
+                "excerpt": "",
+                "chars": 0,
             })
     return {"token": token, "filename": meta.get("filename") or "", "total": total,
             "page": page, "page_size": size, "pages": pages, "start_index": start + 1,
-            "files": files, "failures": meta.get("failures") or []}
+            "files": files, "duplicate_matches": int(meta.get("duplicate_matches") or 0),
+            "failures": meta.get("failures") or []}
 
 
-def _deposit_staged_zip_session(token: str, review_confirmed: bool) -> dict:
-    """إيداع الأرشيف المحفوظ نفسه: لا رفع ثانٍ، وإدخال مستند بمستند حتى لا يتراكم النص في الذاكرة."""
+def _deposit_staged_zip_session(token: str, replace_old: bool = False) -> dict:
+    """استيراد الأرشيف المحفوظ كما هو: لا رفع ثانٍ، ولا تخطي مكرر، ولا نص بديل."""
     meta = _zip_stage_meta(token)
     _, archive_path, docs_path, _ = _zip_stage_paths(token)
-    if not review_confirmed:
-        raise HTTPException(status_code=400, detail="أكد مراجعة قائمة مستندات الأرشيف قبل الإيداع.")
     saved = skipped = 0
-    duplicates, failures = [], list(meta.get("failures") or [])
+    duplicates, failures = [], []
     folders = set()
+    replaced = 0
     conn = sqlite3.connect(DB_NAME)
     try:
+        if replace_old:
+            replaced = _purge_legacy_deposits(conn)["deleted"]
         with zipfile.ZipFile(archive_path) as archive:
             with open(docs_path, encoding="utf-8") as fh:
                 for line in fh:
@@ -177,14 +176,15 @@ def _deposit_staged_zip_session(token: str, review_confirmed: bool) -> dict:
                     source = str(row.get("source") or "")
                     if not source:
                         continue
-                    payload = safe_zip_read(archive, source)
+                    try:
+                        payload = safe_zip_read(archive, source)
+                    except Exception as exc:
+                        failures.append(f"{os.path.basename(source)}: {exc}")
+                        continue
                     folder = _library_folder_of(source)
                     folders.add(folder)
-                    if _insert_library_entry(conn, folder, os.path.basename(source),
-                                             row.get("text") or "", payload, duplicates):
-                        saved += 1
-                    else:
-                        skipped += 1
+                    _insert_library_entry(conn, folder, os.path.basename(source), payload, duplicates)
+                    saved += 1
         conn.commit()
     except Exception:
         conn.rollback()
@@ -192,7 +192,8 @@ def _deposit_staged_zip_session(token: str, review_confirmed: bool) -> dict:
     finally:
         conn.close()
     _zip_stage_drop(token)
-    return _library_deposit_summary(saved, skipped, len(folders), duplicates, failures)
+    _ensure_derived_ocr_worker()
+    return _library_deposit_summary(saved, skipped, len(folders), duplicates, failures, replaced)
 
 
 @app.get("/api/upload-limits")
