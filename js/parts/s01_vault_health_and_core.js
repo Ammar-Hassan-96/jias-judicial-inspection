@@ -40,7 +40,15 @@ document.addEventListener("DOMContentLoaded", () => {
             const data = await response.json();
             if (!response.ok) throw new Error(apiError(data) || "تعذر التحقق من حالة التشغيل.");
             const legalCount = Number(data.active_legal_reference_count || 0);
-            const templateCount = Number(data.active_reference_template_count || 0);
+            // النماذج بعدّادها المستقل من نفس استعلام تفريغ المكتبة، ولا تُخلط بالمراجع القانونية
+            const templateCount = Number(data.library_template_total || 0);
+            const templateEligible = Number(data.library_template_eligible || 0);
+            const templatePending = Number(data.library_template_pending || 0);
+            const templateNote = templateEligible > 0
+                ? `${templateEligible} معتمد بشريًا — يلزم التحقق من الملاءمة`
+                : templateCount > 0
+                    ? `النماذج عندك ${templateCount}، وكلها بانتظار الاعتماد البشري`
+                    : "لا يوجد نموذج في المكتبة بعد";
             const excludedLegal = Number(data.excluded_training_reference_count || 0);
             const excludedTemplates = Number(data.excluded_training_template_count || 0);
             const pendingLegal = Number(data.pending_legal_reference_count || 0);
@@ -73,7 +81,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 serviceRow, modelRow,
                 ["سبب اختيار النموذج", !!data.model_reason, data.model_reason ? `${data.model_mode === "manual" ? "يدوي" : "تلقائي"}: ${data.model_reason}` : "لم يُجرَ الفحص التلقائي بعد (النموذج الافتراضي)"],
                 ["المراجع القانونية", libraryEligible > 0, libraryNote],
-                ["النماذج الاسترشادية", false, templateCount > 0 ? `${templateCount} معتمد بشريًا — يلزم التحقق من الملاءمة` : pendingTemplates > 0 ? `${pendingTemplates} بانتظار مراجعة النص ومقابلته بالأصل` : excludedTemplates > 0 ? `استُبعد ${excludedTemplates} نموذج تدريبي أو تجريبي` : "لا يوجد نموذج معتمد للتوليد"]
+                ["النماذج الاسترشادية", templateEligible > 0, templateNote]
             ];
             systemHealthBox.innerHTML = rows.map(([label, ok, value]) =>
                 `<div class="health-item ${ok ? "health-ready" : "health-review"}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
@@ -84,13 +92,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             const templateStatus = document.getElementById("templates-workspace-status");
             if (templateStatus) {
-                templateStatus.textContent = templateCount > 0
-                    ? `يوجد ${templateCount} نموذج مسجل الاعتماد البشري؛ راجع ملاءمته قبل التوليد`
-                    : pendingTemplates > 0
-                        ? `يوجد ${pendingTemplates} نموذج بانتظار المراجعة والاعتماد البشري`
-                    : excludedTemplates > 0
-                        ? `النماذج التجريبية مستبعدة من التوليد (${excludedTemplates})`
-                        : "لا يوجد نموذج مؤهل للتوليد";
+                templateStatus.textContent = templateNote;
                 templateStatus.classList.remove("health-ready");
                 templateStatus.classList.add("health-review");
             }

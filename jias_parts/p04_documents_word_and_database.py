@@ -474,13 +474,15 @@ async def system_health():
     excluded_reference_count = excluded_template_count = 0
     pending_reference_count = pending_template_count = 0
     library_total = library_eligible = library_unapproved = library_inactive = 0
+    library_templates = library_templates_eligible = library_templates_pending = 0
     library_counts_error = ""
     try:
         with closing(sqlite3.connect(DB_NAME)) as conn:
             documents = conn.execute(
                 "SELECT COALESCE(doc_type,''), COALESCE(title,''), COALESCE(content,''), "
                 "COALESCE(is_active,0), COALESCE(is_approved,0) FROM reference_docs").fetchall()
-        library_total = len(documents)
+            # نفس استعلام تفريغ المكتبة بالحرف، على نفس الاتصال: رقم واحد ومصدر واحد
+            scoped = _library_counts(conn)
         active_documents = [row for row in documents if row[3]]
         reference_counts = ie.reference_readiness_counts(active_documents)
         reference_count = reference_counts["active_legal_reference_count"]
@@ -489,18 +491,15 @@ async def system_health():
         excluded_template_count = reference_counts["excluded_training_template_count"]
         pending_reference_count = reference_counts["pending_legal_reference_count"]
         pending_template_count = reference_counts["pending_reference_template_count"]
-        for doc_type, title, content, active, approved in documents:
-            if 'نموذج استرشادي' in doc_type:
-                continue
-            if not active:
-                library_inactive += 1
-                continue
-            if ie._experimental_reference(title, content):
-                continue
-            if approved:
-                library_eligible += 1
-            else:
-                library_unapproved += 1
+        legal_counts = scoped["legal_counts"]
+        template_counts = scoped["template_counts"]
+        library_total = legal_counts["total"]
+        library_eligible = legal_counts["eligible"]
+        library_unapproved = legal_counts["pending"]
+        library_inactive = legal_counts["inactive"]
+        library_templates = template_counts["total"]
+        library_templates_eligible = template_counts["eligible"]
+        library_templates_pending = template_counts["pending"]
     except Exception as exc:
         library_counts_error = f"{type(exc).__name__}: {exc}"
 
@@ -576,6 +575,9 @@ async def system_health():
         "library_reference_eligible": library_eligible,
         "library_reference_unapproved": library_unapproved,
         "library_reference_inactive": library_inactive,
+        "library_template_total": library_templates,
+        "library_template_eligible": library_templates_eligible,
+        "library_template_pending": library_templates_pending,
         "library_counts_error": library_counts_error,
         "active_reference_template_count": template_count,
         "excluded_training_reference_count": excluded_reference_count,
@@ -646,14 +648,6 @@ def delete_work_item(item_id: int):
 
 
 # --- مسارات المكتبة القانونية والنماذج الاسترشادية (PDF / DOCX / ZIP) ---
-def _pdf_review_prefix(filename: str, diagnostics: dict) -> str:
-    note = pdf_diagnostic_message(diagnostics)
-    if not note:
-        return f"[ملف المصدر: {os.path.basename(filename)}]\n[حالة الاستخراج: نص مستخرج؛ يلزم مقابلة الأصل قبل الاعتماد]\n\n"
-    return (f"[ملف المصدر: {os.path.basename(filename)}]\n"
-            f"[حالة الاستخراج: جزئي؛ {note}]\n"
-            "[لا تعتمد هذا المرجع قبل مراجعة الصفحات المذكورة في ملفه الأصلي]\n\n")
-
 @app.post("/api/document-review/word-preview")
 async def preview_word_deposit(file: UploadFile = File(...)):
     filename = os.path.basename((file.filename or "").replace("\\", "/"))
