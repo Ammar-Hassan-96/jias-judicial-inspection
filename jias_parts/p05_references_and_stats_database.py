@@ -1,3 +1,40 @@
+
+# ---------------------------------------------------------------------------------
+# المكتبة القانونية بقت شجرة فولدرات: كل ملف بيتسجل بمسار الفولدر اللي جوه أرشيف ZIP.
+# السجلات القديمة اللي اتودعت قبل التغيير ده ملّهاش مسار فولدر، فبنحطها مرة واحدة تحت
+# فرع واضح اسمه «المكتبة السابقة»، وكل تصنيف قديم بيتحول لفولدر فرعي جواه. مفيش سجل
+# بيتشال ولا بيتغير محتواه، فكل القديم يفضل مقروء ومتاح من نفس الشجرة.
+# ---------------------------------------------------------------------------------
+LEGACY_LIBRARY_BRANCH = "المكتبة السابقة"
+_LEGACY_LIBRARY_BRANCH_MARK = "legal_library_folder_branch_v1"
+
+
+def _assign_legacy_library_branch():
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS app_seed_state (seed_key TEXT PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        if conn.execute("SELECT 1 FROM app_seed_state WHERE seed_key=?", (_LEGACY_LIBRARY_BRANCH_MARK,)).fetchone():
+            return
+        rows = conn.execute("SELECT id, sub_category, doc_type FROM reference_docs").fetchall()
+        for ref_id, sub_category, doc_type in rows:
+            if "نموذج استرشادي" in (doc_type or ""):
+                continue   # النماذج الاسترشادية ليست جزءاً من شجرة المكتبة القانونية
+            old_category = (sub_category or "").strip()
+            branch = f"{LEGACY_LIBRARY_BRANCH} / {old_category}" if old_category else LEGACY_LIBRARY_BRANCH
+            conn.execute(
+                "UPDATE reference_docs SET folder_path=? WHERE id=? AND COALESCE(folder_path,'')=''",
+                (branch, ref_id))
+        conn.execute("INSERT INTO app_seed_state (seed_key) VALUES (?)", (_LEGACY_LIBRARY_BRANCH_MARK,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+_assign_legacy_library_branch()
+
 @app.post("/api/references/upload-batch")
 async def upload_reference_batch(
     doc_type: str = Form(...),
@@ -78,7 +115,7 @@ async def upload_reference_batch(
 def list_references():
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    cursor.execute("SELECT id, doc_type, sub_category, title, substr(content, 1, 180), created_at, is_active, is_approved, content FROM reference_docs ORDER BY id DESC")
+    cursor.execute("SELECT id, doc_type, sub_category, title, substr(content, 1, 180), created_at, is_active, is_approved, content, folder_path, length(content), COALESCE(doc_code, '') FROM reference_docs ORDER BY id DESC")
     rows = cursor.fetchall()
     conn.close()
     return {
@@ -92,6 +129,9 @@ def list_references():
                 "created_at": r[5],
                 "is_active": bool(r[6]),
                 "approved": bool(r[7]),
+                "folder_path": r[9] or "",
+                "content_length": r[10] or 0,
+                "doc_code": r[11] or "",
                 "eligible_for_analysis": bool(r[6]) and bool(r[7]) and 'نموذج استرشادي' not in (r[1] or '') and not ie._experimental_reference(r[3], r[8]),
                 "eligible_for_generation": bool(r[6]) and bool(r[7]) and 'نموذج استرشادي' in (r[1] or '') and not ie._experimental_reference(r[3], r[8]),
                 "experimental": ie._experimental_reference(r[3], r[8]),
@@ -108,7 +148,7 @@ def list_references():
 def get_reference_for_review(ref_id: int):
     with closing(sqlite3.connect(DB_NAME)) as conn:
         row = conn.execute(
-            "SELECT doc_type, sub_category, title, content, is_active, is_approved FROM reference_docs WHERE id=?",
+            "SELECT doc_type, sub_category, title, content, is_active, is_approved, folder_path FROM reference_docs WHERE id=?",
             (ref_id,)).fetchone()
     if not row:
         raise HTTPException(404, "المرجع أو النموذج غير موجود.")
@@ -121,11 +161,23 @@ def get_reference_for_review(ref_id: int):
     return {
         "id": ref_id, "doc_type": row[0], "sub_category": row[1], "title": row[2],
         "content": row[3], "is_active": bool(row[4]), "approved": bool(row[5]),
+        "folder_path": row[6] or "",
         "experimental": experimental,
         "eligible": bool(row[4]) and bool(row[5]) and not experimental,
         "sources": [{"id": source[0], "filename": source[1], "mime_type": source[2],
                      "sha256": source[3]} for source in sources],
     }
+
+@app.get("/api/references/{ref_id}/text")
+def get_reference_full_text(ref_id: int):
+    """النص الكامل لسجل مكتبة، لعرضه داخل الصفحة بدون اختصار."""
+    with closing(sqlite3.connect(DB_NAME)) as conn:
+        row = conn.execute(
+            "SELECT title, content, folder_path FROM reference_docs WHERE id=?", (ref_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "المرجع أو النموذج غير موجود.")
+    return {"id": ref_id, "title": row[0], "content": row[1] or "", "folder_path": row[2] or ""}
+
 
 @app.get("/api/references/{ref_id}/sources/{source_id}")
 def get_reference_source(ref_id: int, source_id: int):
@@ -612,7 +664,8 @@ async def analyze_inspection_case(
 
 
 @app.post("/api/inspections/export-docx")
-def export_memo_docx(title: str = Form("مذكرة فحص"), content: str = Form(...)):
+def export_memo_docx(title: str = Form("مذكرة فحص"), content: str = Form(...),
+                     images: list[UploadFile] = File(None)):
     doc = docx.Document()
     p_title = doc.add_heading(title, level=1)
     p_title.alignment = docx.enum.text.WD_ALIGN_PARAGRAPH.RIGHT
@@ -620,6 +673,19 @@ def export_memo_docx(title: str = Form("مذكرة فحص"), content: str = Form
     for line in content.split("\n"):
         p = doc.add_paragraph(line)
         p.alignment = docx.enum.text.WD_ALIGN_PARAGRAPH.RIGHT
+
+    # الصور المرفقة تُدرج داخل التقرير نفسه، لا كملفات منفصلة
+    payloads = []
+    for upload in (images or []):
+        raw = upload.file.read() if hasattr(upload, "file") else b""
+        if raw:
+            payloads.append((os.path.basename(str(upload.filename or "صورة")), raw, ""))
+    if payloads:
+        head = doc.add_paragraph()
+        run = head.add_run("الصور والمستندات المرفقة")
+        run.bold = True
+        head.alignment = docx.enum.text.WD_ALIGN_PARAGRAPH.RIGHT
+        embed_images_in_doc(doc, payloads)
         
     make_doc_rtl(doc)
     buffer = io.BytesIO()

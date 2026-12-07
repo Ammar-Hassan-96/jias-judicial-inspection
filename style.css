@@ -261,3 +261,85 @@ input,select,textarea{border-color:#dbe3ec!important;border-radius:10px;backgrou
 .memo-part{margin:6px 0 0;color:#41525a;line-height:1.8}
 .memo-part-label{font-weight:700;color:#20635c}
 .memo-item-actions{margin-top:10px;display:flex;gap:8px;justify-content:flex-start}
+
+/* ===== المكتبة القانونية كشجرة فولدرات (الرفع: ملف ← معاينة ← رفع) ===== */
+.legal-upload-hint{margin:0 0 14px;color:var(--muted);font-size:13.5px;line-height:1.8}
+.legal-tree-layout{display:grid;grid-template-columns:minmax(220px,290px) minmax(0,1fr);gap:18px;align-items:start}
+.legal-tree-panel{border:1px solid #dce5e7;border-radius:12px;background:#f8fbfb;padding:12px;position:sticky;top:96px;max-height:70vh;overflow:auto}
+.legal-tree-head{font-weight:800;color:var(--navy);font-size:13.5px;padding:2px 6px 10px;border-bottom:1px solid #e2eaec;margin-bottom:8px}
+.legal-tree{display:flex;flex-direction:column;gap:2px}
+.legal-tree-row{display:flex;align-items:center;gap:4px;padding-inline-start:calc(var(--legal-depth,0) * 14px)}
+.legal-tree-toggle{min-height:26px;width:22px;flex:0 0 22px;background:transparent;color:#5b6b70;font-size:12px;padding:0;border-radius:6px}
+.legal-tree-toggle:hover{background:#e6eef0}
+.legal-tree-node{flex:1 1 auto;min-height:32px;text-align:right;background:transparent;color:var(--ink);border-radius:8px;padding:5px 8px;font-size:13.5px;display:flex;align-items:center;gap:6px;justify-content:flex-start}
+.legal-tree-node:hover{background:#e9f2f2}
+.legal-tree-node.is-active{background:var(--navy);color:#fff}
+.legal-tree-node.is-active .legal-tree-count{background:#ffffff2e;color:#fff}
+.legal-tree-root{font-weight:800;margin-bottom:6px;background:#eef4f4}
+.legal-tree-count{margin-inline-start:auto;background:#e3ecee;color:#3c5a62;border-radius:999px;font-size:11.5px;padding:1px 8px;font-weight:700}
+.legal-files-panel{min-width:0}
+.legal-folder-path{font-size:13px;color:#3c5a62;background:#eef4f4;border:1px solid #e0eaec;border-radius:8px;padding:7px 11px;margin-bottom:10px;overflow-wrap:anywhere}
+.legal-ref-card{border:1px solid #dbe5e7;border-right:5px solid #136872;border-radius:12px;padding:14px 18px;margin-bottom:12px;background:#fbfdfd;box-shadow:0 3px 14px #1739450a}
+.legal-ref-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.legal-ref-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.legal-ref-badge{background:#16323c;color:#c59b27;padding:3px 10px;border-radius:6px;font-size:12px;font-weight:700;max-width:100%;overflow-wrap:anywhere}
+.legal-ref-delete{background:#d9534f;color:#fff;border-radius:8px;padding:6px 12px;min-height:32px;font-size:12.5px}
+.legal-ref-title{color:var(--navy);margin:8px 0 6px;font-size:15.5px;line-height:1.6;white-space:normal;overflow-wrap:anywhere;word-break:break-word;max-width:100%}
+.legal-ref-snippet{font-size:13.5px;color:#556368;line-height:1.7;margin:0 0 10px;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.legal-ref-expand{background:#e7eff1;color:var(--navy);border:1px solid #cbd5d8;border-radius:8px;padding:6px 12px;min-height:34px;font-size:12.5px;font-weight:700}
+.legal-ref-expand:hover{background:#dbe8ea}
+.legal-ref-fulltext{margin:10px 0 0;padding:14px;border:1px solid var(--line);border-radius:10px;background:#f9fbfb;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.95;font-family:inherit;font-size:14px;max-height:520px;overflow:auto}
+@media(max-width:900px){.legal-tree-layout{grid-template-columns:1fr}.legal-tree-panel{position:static;max-height:none}}
+
+
+/* ===== كود المستند، البحث في النص الكامل، وخريطة المواد ===== */
+.legal-ref-code{background:#c59b27;color:#16323c;padding:3px 10px;border-radius:6px;font-size:12px;font-weight:800;letter-spacing:.3px;font-variant-numeric:tabular-nums}
+.legal-ref-hits{color:#136872;font-weight:700;font-size:12.5px}
+.legal-ref-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.legal-ref-map-btn{background:#f4f0e3;color:#765e22;border:1px solid #e2d9bd;border-radius:8px;padding:6px 12px;min-height:34px;font-size:12.5px;font-weight:700}
+.legal-ref-map-btn:hover{background:#efe7d2}
+.legal-search-status{font-size:12.5px;color:#136872;font-weight:600;margin:0 0 8px;min-height:16px}
+.legal-map-pane{border:1px solid #d6e2e4;border-radius:12px;background:#f7fbfb;padding:12px 14px;margin:0 0 14px}
+.legal-map-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:1px solid #e2eaec;padding-bottom:9px;margin-bottom:10px}
+.legal-map-head strong{color:var(--navy);font-size:14px}
+.legal-map-summary{font-size:12.5px;color:#5b6b70}
+.legal-map-head .legal-ref-delete{margin-inline-start:auto}
+.legal-map-list{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto}
+.legal-map-doc{display:flex;flex-direction:column;gap:3px;text-align:right;background:#fff;border:1px solid #e0eaec;border-radius:9px;padding:8px 11px;cursor:pointer}
+.legal-map-doc:hover{background:#eef6f6;border-color:#bcd6d9}
+.legal-map-doc.is-unmapped{border-right:4px solid #d9a13b}
+.legal-map-doc-title{font-weight:700;color:var(--navy);font-size:13.5px}
+.legal-map-doc-meta{font-size:12px;color:#5b6b70}
+.legal-map-units{margin-top:12px;border-top:1px solid #e2eaec;padding-top:10px;display:flex;flex-direction:column;gap:8px;max-height:420px;overflow:auto}
+.legal-map-units-head{font-size:12.5px;color:#765e22;background:#fdf7e6;border:1px solid #f0e4c4;border-radius:8px;padding:7px 10px;margin:0}
+.legal-map-unit{background:#fff;border:1px solid #e0eaec;border-radius:9px;padding:8px 11px}
+.legal-map-unit-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;color:#136872}
+.legal-map-keywords{color:#765e22;font-weight:600}
+.legal-map-unit-preview{margin:5px 0 0;font-size:12.8px;line-height:1.75;color:#4a5a5f;overflow-wrap:anywhere}
+
+/* ===== صور المذكرات والتقارير ===== */
+.memo-images{margin-top:10px;border-top:1px dashed #d7e2e4;padding-top:10px}
+.memo-image-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.memo-image-add{background:#e7eff1;color:var(--navy);border:1px solid #cbd5d8;border-radius:8px;padding:7px 12px;font-size:12.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.memo-image-add input{display:none}
+.memo-image-actions small{font-size:12px;color:#5b6b70}
+.memo-image-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.memo-image-thumb{margin:0;border:1px solid #dbe5e7;border-radius:10px;background:#fff;padding:8px;display:flex;flex-direction:column;gap:6px}
+.memo-image-thumb img{width:100%;height:110px;object-fit:cover;border-radius:7px;background:#eef4f4}
+.memo-image-thumb figcaption{font-size:11.5px;color:#4a5a5f;overflow-wrap:anywhere}
+.memo-image-delete{background:#d9534f;color:#fff;border-radius:7px;padding:4px 9px;font-size:11.5px;align-self:flex-start}
+.memo-image-hint{font-size:12.5px;color:#5b6b70;margin:10px 0 0;line-height:1.7}
+.insp-export-images{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--navy);background:#eef4f4;border:1px solid #d3e0e2;border-radius:8px;padding:6px 10px;margin-inline-start:8px;cursor:pointer}
+.insp-export-images input{font-size:12px}
+
+/* صفوف الخريطة تأخذ عرض اللوحة كاملاً (الأزرار لا تتمدد وحدها) */
+.legal-map-list{align-items:stretch}
+.legal-map-units{align-items:stretch}
+.legal-map-doc{width:100%;box-sizing:border-box;display:flex}
+.legal-map-unit{width:100%;box-sizing:border-box;display:block}
+.legal-map-unit-preview,.legal-map-doc-meta,.legal-map-doc-title{width:100%}
+
+/* صفوف الخريطة: ارتفاع تلقائي كامل بلا قطع للسطر الثاني */
+.legal-map-doc{height:auto;min-height:46px;overflow:visible;line-height:1.6;white-space:normal;align-items:flex-start}
+.legal-map-doc-title,.legal-map-doc-meta{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.6}
+.legal-map-unit{height:auto;overflow:visible;line-height:1.7}

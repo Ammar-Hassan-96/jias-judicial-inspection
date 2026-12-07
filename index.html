@@ -419,6 +419,9 @@
                 <div class="draft-actions">
                     <button type="button" id="save-insp-memo-btn" disabled class="btn-save-success">💾 حفظ مسودة الفحص</button>
                     <button type="button" id="export-word-btn" class="btn-secondary-outline">📥 تصدير كملف Word (.docx)</button>
+                    <label class="insp-export-images">📎 صور تُدرج في التقرير
+                        <input type="file" id="export-word-images" accept="image/*" multiple>
+                    </label>
                     <button type="button" id="print-memo-btn" class="btn-secondary-outline">🖨 طباعة المسودة</button>
                 </div>
             </div>
@@ -1274,6 +1277,7 @@
                             <input type="text" id="memo-signature" placeholder="الاسم والوظيفة">
                         </div>
                         <button type="button" id="memo-save-btn" class="btn-primary-action">💾 حفظ المذكرة</button>
+                        <p class="memo-image-hint">بعد الحفظ تظهر المذكرة في القائمة أدناه، ومنها تُرفق الصور والمستندات المصورة، فتُطبع داخل ملف Word عند التصدير.</p>
                         <div id="memo-save-output" class="output-content" style="margin-top:10px;"></div>
                     </div>
                     <div class="memos-card">
@@ -1326,49 +1330,17 @@
                 <button type="button" id="btn-legal-update-checker" class="corr-primary-btn" style="background-color: #c59b27; color: #16323c;">
 4. تحديث المراجع القانونية
                 </button>
+                <button type="button" id="btn-legal-map" class="corr-secondary-btn">🗺️ خريطة المواد</button>
             </div>
 
             <!-- نموذج 1 و 2: إيداع مرجع مفرد أو ملف ZIP -->
+            <!-- شاشة الرفع: اختيار الملف ← معاينة ← رفع. لا تصنيف ولا عنوان ولا تواريخ ولا نص يدوي. -->
             <div id="legal-deposit-pane" class="analysis-block" style="display: none; margin-bottom: 20px;">
-                <h3 class="promo-section-heading" id="deposit-pane-title">إيداع مرجع قانوني جديد</h3>
-                <div class="form-grid-2">
-                    <div class="input-group">
-                        <label>تصنيف المرجع *</label>
-                        <select id="legal-ref-category" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;">
-                            <option value="التعليمات القضائية">التعليمات القضائية للنيابة الإدارية</option>
-                            <option value="القوانين">القوانين ذات الصلة</option>
-                            <option value="اللوائح والقرارات">اللوائح والقرارات التنظيمية</option>
-                            <option value="الكتب الدورية والمنشورات">الكتب الدورية والمنشورات</option>
-                            <option value="مدونة القيم والتقاليد القضائية">مدونة القيم والتقاليد القضائية</option>
-                            <option value="المآخذ القضائية الشكلية والموضوعية">كتاب وملفات المآخذ القضائية</option>
-                            <option value="الأحكام والمبادئ القضائية">الأحكام والمبادئ القضائية</option>
-                            <option value="المراجع القانونية الأخرى">المراجع القانونية الأخرى</option>
-                        </select>
-                    </div>
-                    <div class="input-group">
-                        <label>عنوان المرجع / رقم المادة أو القانون *</label>
-                        <input type="text" id="legal-ref-title" placeholder="مثال: القانون رقم 117 لسنة 1958 بشأن التنظيم المؤسسي...">
-                    </div>
-                    <div class="input-group">
-                        <label>الموضوعات المفتاحية للفهرس الذكي (مفصولة بفاصلة)</label>
-                        <input type="text" id="legal-ref-tags" placeholder="مثال: تأخير تحقيق، مواجهة، إعلان، تقادم، إحصاء">
-                    </div>
-                    <div class="input-group">
-                        <label>اختر الملف (PDF / Word / ZIP / صورة)</label>
-                        <input type="file" id="legal-file-input" accept=".pdf,.docx,.txt,.zip,.png,.jpg,.jpeg">
-                    </div>
-                    <div class="input-group">
-                        <label>تاريخ بدء السريان (YYYY-MM-DD)</label>
-                        <input type="date" id="legal-eff-from">
-                    </div>
-                    <div class="input-group">
-                        <label>تاريخ انتهاء السريان / الإلغاء (اتركه فارغاً إذا كان سارياً)</label>
-                        <input type="date" id="legal-eff-to">
-                    </div>
-                </div>
+                <h3 class="promo-section-heading" id="deposit-pane-title">رفع مكتبة قانونية</h3>
+                <p class="legal-upload-hint">اختر الملف (PDF / Word / ZIP / صورة). ملفات ZIP بتنزل بفولدراتها وأسماء ملفاتها كما هي داخل الأرشيف، والمعاينة بتظهر قبل الرفع.</p>
                 <div class="input-group">
-                    <label>أو أضف النص القانوني يدوياً (اختياري للاستخلاص السريع):</label>
-                    <textarea id="legal-raw-text" rows="4" placeholder="اكتب أو الصق المواد والبنود القانونية هنا..."></textarea>
+                    <label>اختر الملف (PDF / Word / ZIP / صورة)</label>
+                    <input type="file" id="legal-file-input" accept=".pdf,.docx,.txt,.zip,.png,.jpg,.jpeg">
                 </div>
                 <div id="legal-pdf-review-slot"></div>
                 <div id="legal-word-review-box" class="analysis-block warning-block" hidden style="margin:12px 0;">
@@ -1378,45 +1350,51 @@
                     <label><input type="checkbox" id="legal-word-review-confirm" disabled> راجعت أو صححت النص بمقابلته بملف Word الأصلي.</label>
                 </div>
                 <button type="button" id="btn-submit-legal-deposit" class="btn-primary-action">
-                    ⚙️ استخلاص النصوص وفهرسة المرجع وإدراجه في المكتبة
+                    ⬆️ رفع الملفات إلى المكتبة
                 </button>
+                <div id="legal-deposit-status" class="legal-deposit-status" hidden role="status" aria-live="polite"></div>
             </div>
 
-            <!-- نموذج 3: استعراض المكتبة القانونية والبحث فيها -->
+            <!-- نموذج 3: استعراض المكتبة القانونية كشجرة فولدرات كما نزلت من الأرشيف -->
             <div id="legal-browse-pane" style="margin-bottom: 20px;">
-                <h3 class="promo-section-heading">استعراض والبحث داخل المكتبة القانونية المركزية</h3>
-                <div class="form-grid-2" style="margin-bottom: 15px;">
-                    <div class="input-group" style="margin-bottom: 0;">
-                        <label>بحث بالكلمة أو المادة أو القانون أو السؤال القانوني</label>
-                        <input type="text" id="legal-search-input" placeholder="اكتب عبارة البحث القانوني...">
-                    </div>
-                    <div class="input-group" style="margin-bottom: 0;">
-                        <label>تصفية بحسب التصنيف</label>
-                        <select id="legal-filter-category" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;">
-                            <option value="">جميع التصنيفات والمراجع</option>
-                            <option value="التعليمات القضائية">التعليمات القضائية</option>
-                            <option value="القوانين">القوانين</option>
-                            <option value="اللوائح والقرارات">اللوائح والقرارات</option>
-                            <option value="الكتب الدورية والمنشورات">الكتب الدورية والمنشورات</option>
-                            <option value="مدونة القيم والتقاليد القضائية">مدونة القيم والتقاليد القضائية</option>
-                            <option value="المآخذ القضائية الشكلية والموضوعية">المآخذ القضائية</option>
-                            <option value="الأحكام والمبادئ القضائية">الأحكام والمبادئ القضائية</option>
-                            <option value="المراجع القانونية الأخرى">المراجع القانونية الأخرى</option>
-                        </select>
-                    </div>
-                    <div class="input-group" style="margin-bottom: 0;">
-                        <label>حالة المراجعة البشرية</label>
-                        <select id="legal-filter-review" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;">
-                            <option value="">كل حالات المراجعة</option>
-                            <option value="pending">بانتظار مراجعة الأصل</option>
-                            <option value="approved">اعتماد بشري مسجل</option>
-                            <option value="experimental">تدريبي أو تجريبي مستبعد</option>
-                            <option value="inactive">غير نشط</option>
-                        </select>
+                <h3 class="promo-section-heading">استعراض المكتبة القانونية كشجرة فولدرات</h3>
+                <div class="legal-tree-layout">
+                    <aside class="legal-tree-panel" aria-label="فولدرات المكتبة القانونية">
+                        <div class="legal-tree-head">فولدرات المكتبة</div>
+                        <div id="legal-tree" class="legal-tree" role="tree" aria-label="شجرة فولدرات المكتبة"></div>
+                    </aside>
+                    <div class="legal-files-panel">
+                        <div class="form-grid-2" style="margin-bottom: 15px;">
+                            <div class="input-group" style="margin-bottom: 0;">
+                                <label>بحث بالكلمة أو المادة أو القانون أو السؤال القانوني</label>
+                                <input type="text" id="legal-search-input" placeholder="اكتب عبارة البحث القانوني...">
+                            </div>
+                            <div class="input-group" style="margin-bottom: 0;">
+                                <label>حالة المراجعة البشرية</label>
+                                <select id="legal-filter-review" class="stat-select" style="width: 100%; border: 1px solid #cbd5d8; border-radius: 8px; padding: 11px;">
+                                    <option value="">كل حالات المراجعة</option>
+                                    <option value="pending">بانتظار مراجعة الأصل</option>
+                                    <option value="approved">اعتماد بشري مسجل</option>
+                                    <option value="experimental">تدريبي أو تجريبي مستبعد</option>
+                                    <option value="inactive">غير نشط</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="legal-search-status" class="legal-search-status" role="status" aria-live="polite"></div>
+                        <div id="legal-folder-path-bar" class="legal-folder-path" role="status" aria-live="polite"></div>
+                        <div id="legal-review-summary" role="status" aria-live="polite" style="font-size:13px;color:#5b6b70;margin:-4px 0 12px;"></div>
+                        <div id="legal-map-pane" class="legal-map-pane" hidden>
+                            <div class="legal-map-head">
+                                <strong id="legal-map-title">🗺️ خريطة المواد المستخرجة آليًا</strong>
+                                <span id="legal-map-summary" class="legal-map-summary"></span>
+                                <button type="button" id="btn-legal-map-close" class="legal-ref-delete">إغلاق</button>
+                            </div>
+                            <div id="legal-map-list" class="legal-map-list"></div>
+                            <div id="legal-map-units" class="legal-map-units" hidden></div>
+                        </div>
+                        <div id="legal-references-container"></div>
                     </div>
                 </div>
-                <div id="legal-review-summary" role="status" aria-live="polite" style="font-size:13px;color:#5b6b70;margin:-4px 0 12px;"></div>
-                <div id="legal-references-container"></div>
             </div>
 
             <!-- نموذج 4: تحديث المراجع القانونية (مقارنة الإصدارات وسريانها) -->

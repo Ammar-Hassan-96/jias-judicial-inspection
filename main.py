@@ -22,6 +22,7 @@ PARTS = [
     "p11_project_review",
     "p13_inspection_records",
     "p15_memo_documents",
+    "p16_library_index",
     "p12_templates_list_and_static_serving"
 ]
 

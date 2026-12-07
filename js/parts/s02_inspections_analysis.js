@@ -261,7 +261,7 @@ async function loadZipDepositPreview(file,key,slot){
         const textareas=[],checks=[];
         docs.forEach((doc,index)=>{
             const card=document.createElement("div");card.style.cssText="margin-top:10px;padding:10px;background:#fff;border:1px solid #d7e0e2;border-radius:7px";
-            const label=document.createElement("label");label.textContent=`${index+1}. ${doc.filename} — قابل النص بالأصل وصحح الأخطاء:`;label.style.fontWeight="bold";
+            const label=document.createElement("label");label.textContent=`${index+1}. ${(doc.source||doc.filename).replace(/\.[^.\/]+$/,"")} — قابل النص بالأصل وصحح الأخطاء:`;label.style.fontWeight="bold";label.style.overflowWrap="anywhere";
             const area=document.createElement("textarea");area.rows=8;area.value=doc.text||"";area.dir="auto";area.style.cssText="display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:9px;line-height:1.7;white-space:pre-wrap";
             const confirmLabel=document.createElement("label");confirmLabel.style.cssText="display:flex;gap:8px;align-items:center";
             const check=document.createElement("input");check.type="checkbox";const checkText=document.createElement("span");checkText.textContent="قابلت هذا النص بأصل المستند داخل ZIP وصححت ما يلزم.";confirmLabel.append(check,checkText);
@@ -351,7 +351,7 @@ async function prepareUploadReview(input){
         }
         docs.forEach((doc,index)=>{
             const card=document.createElement("div");card.style.cssText="margin-top:10px;padding:10px;background:white;border:1px solid #d7e0e2;border-radius:7px";
-            const label=document.createElement("label");label.textContent=`${index+1}. ${doc.filename} — قابل النص بالأصل وصحح الأخطاء:`;label.style.fontWeight="bold";
+            const label=document.createElement("label");label.textContent=`${index+1}. ${(doc.source||doc.filename).replace(/\.[^.\/]+$/,"")} — قابل النص بالأصل وصحح الأخطاء:`;label.style.fontWeight="bold";label.style.overflowWrap="anywhere";
             const area=document.createElement("textarea");area.rows=8;area.value=doc.text||"";area.dir="auto";area.style.cssText="display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:9px;line-height:1.7;white-space:pre-wrap";
             const confirmLabel=document.createElement("label");confirmLabel.style.cssText="display:flex;gap:8px;align-items:center";
             const check=document.createElement("input");check.type="checkbox";const checkText=document.createElement("span");checkText.textContent="قابلت هذا النص بأصل الملف وصححت ما يلزم.";confirmLabel.append(check,checkText);
@@ -934,6 +934,10 @@ if (exportWordBtn) {
         const formData = new FormData();
         formData.append("title", title);
         formData.append("content", content);
+        const imageInput = document.getElementById("export-word-images");
+        if (imageInput && imageInput.files) {
+            Array.from(imageInput.files).forEach(file => formData.append("images", file));
+        }
 
         const res = await fetch("/api/inspections/export-docx", {
             method: "POST",

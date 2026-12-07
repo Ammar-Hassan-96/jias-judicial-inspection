@@ -120,7 +120,6 @@ async function loadSavedMemos() {
 }
 
 document.getElementById("memo-search-btn")?.addEventListener("click", loadSavedMemos);
-document.getElementById("memo-refresh-btn")?.addEventListener("click", loadSavedMemos);
 document.getElementById("memo-type-select")?.addEventListener("change", loadSavedMemos);
 document.getElementById("memo-search-query")?.addEventListener("keydown", event => {
     if (event.key === "Enter") loadSavedMemos();
@@ -222,6 +221,7 @@ async function saveMemoDocument() {
         if (box) box.textContent = data.message || "حُفظت المذكرة.";
         ["memo-case-ref", "memo-subject", "memo-facts", "memo-legal-basis", "memo-request", "memo-signature"]
             .forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
+        if (box) box.textContent = (data.message || "حُفظت المذكرة.") + " أرفق الصور من بطاقة المذكرة في القائمة أدناه لتُدرج في ملف Word.";
         if (typeof loadMemoDocuments === "function") loadMemoDocuments();
     } catch (e) { if (box) box.textContent = "تعذر الاتصال بالسيرفر لحفظ المذكرة."; }
 }
@@ -273,7 +273,23 @@ async function loadMemoDocuments() {
             printBtn.textContent = "طباعة";
             printBtn.addEventListener("click", () => printMemoDocument(m));
             actions.appendChild(printBtn);
+            const imagesBtn = document.createElement("button");
+            imagesBtn.type = "button";
+            imagesBtn.className = "btn-secondary-outline";
+            imagesBtn.textContent = "📎 الصور";
+            imagesBtn.addEventListener("click", () => {
+                const panel = document.getElementById(`memo-images-${m.id}`);
+                if (!panel) return;
+                panel.hidden = !panel.hidden;
+                if (!panel.hidden) void loadMemoImages(m.id);
+            });
+            actions.appendChild(imagesBtn);
             card.appendChild(actions);
+            const imagePanel = document.createElement("div");
+            imagePanel.className = "memo-images";
+            imagePanel.id = `memo-images-${m.id}`;
+            imagePanel.hidden = true;
+            card.appendChild(imagePanel);
             box.appendChild(card);
         });
     } catch (e) { box.textContent = "تعذر الاتصال بالسيرفر لتحميل المذكرات."; }
@@ -286,6 +302,66 @@ async function loadMemoDocuments() {
     if (refresh) refresh.addEventListener("click", () => void loadMemoDocuments());
 })();
 
+
+async function loadMemoImages(memoId) {
+    const box = document.getElementById(`memo-images-${memoId}`);
+    if (!box) return;
+    box.innerHTML = `<div class="empty-files-msg">جارٍ تحميل صور المذكرة…</div>`;
+    try {
+        const res = await fetch(`/api/memos/${memoId}/images`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(apiError(data) || "تعذر تحميل صور المذكرة.");
+        const images = data.images || [];
+        box.innerHTML = `
+            <div class="memo-image-actions">
+                <label class="memo-image-add">📎 أرفق صوراً بهذه المذكرة
+                    <input type="file" accept="image/*" multiple data-memo-image-input="${memoId}">
+                </label>
+                <small>${images.length === 0
+                    ? "لا صور بعد. الصور المرفقة تُطبع داخل ملف Word بالترتيب."
+                    : images.length === 1
+                        ? "صورة واحدة مرفقة — تُدرج داخل ملف Word عند التصدير."
+                        : images.length === 2
+                            ? "صورتان مرفقتان — تُدرجان داخل ملف Word عند التصدير."
+                            : `${images.length} صور مرفقة — تُدرج داخل ملف Word عند التصدير.`}</small>
+            </div>
+            <div class="memo-image-grid">${images.map(img => `
+                <figure class="memo-image-thumb">
+                    <img src="/api/memo-images/${img.id}/raw" alt="${escapeHtml(img.caption || img.filename)}" loading="lazy">
+                    <figcaption>${escapeHtml(img.caption || img.filename)}</figcaption>
+                    <button type="button" class="memo-image-delete" onclick="deleteMemoImage(${img.id}, ${memoId})">حذف</button>
+                </figure>`).join("")}</div>`;
+        const input = box.querySelector("[data-memo-image-input]");
+        if (input) input.addEventListener("change", () => void uploadMemoImages(memoId, input));
+    } catch (error) {
+        box.innerHTML = `<div class="empty-files-msg">${escapeHtml(error.message || "تعذر تحميل صور المذكرة.")}</div>`;
+    }
+}
+
+async function uploadMemoImages(memoId, input) {
+    if (!input.files || !input.files.length) return;
+    const formData = new FormData();
+    Array.from(input.files).forEach(file => formData.append("files", file));
+    try {
+        const res = await fetch(`/api/memos/${memoId}/images`, { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) { alert(apiError(data) || "تعذر إرفاق الصور بالمذكرة."); return; }
+        await loadMemoImages(memoId);
+    } catch (error) {
+        alert("تعذر الاتصال بالسيرفر لإرفاق الصور.");
+    }
+}
+
+window.deleteMemoImage = async function (imageId, memoId) {
+    if (!confirm("حذف هذه الصورة من المذكرة؟")) return;
+    try {
+        const res = await fetch(`/api/memo-images/${imageId}`, { method: "DELETE" });
+        if (!res.ok) { const data = await res.json().catch(() => ({})); alert(apiError(data) || "تعذر حذف الصورة."); return; }
+        await loadMemoImages(memoId);
+    } catch (error) {
+        alert("تعذر الاتصال بالسيرفر لحذف الصورة.");
+    }
+};
 
 async function downloadMemoWord(id) {
     try {

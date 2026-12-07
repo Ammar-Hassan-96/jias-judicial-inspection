@@ -16,14 +16,14 @@ function showLegalSection(section) {
 
 if (btnLegalDepositSingle) {
     btnLegalDepositSingle.addEventListener("click", () => {
-        document.getElementById("deposit-pane-title").textContent = "1. إيداع مرجع قانوني مفرد";
+        document.getElementById("deposit-pane-title").textContent = "رفع ملف قانوني إلى المكتبة";
         showLegalSection("deposit");
     });
 }
 
 if (btnLegalDepositZip) {
     btnLegalDepositZip.addEventListener("click", () => {
-        document.getElementById("deposit-pane-title").textContent = "2. رفع ملف ZIP ومستندات متعددة";
+        document.getElementById("deposit-pane-title").textContent = "رفع مكتبة ZIP بفولدراتها";
         showLegalSection("deposit");
     });
 }
@@ -42,20 +42,15 @@ if (btnLegalUpdateChecker) {
     });
 }
 
+// الرفع: الملف ← المعاينة ← الرفع. لا تصنيف ولا عنوان ولا تواريخ سريان ولا نص يدوي.
 const btnSubmitLegalDeposit = document.getElementById("btn-submit-legal-deposit");
 if (btnSubmitLegalDeposit) {
     btnSubmitLegalDeposit.addEventListener("click", async () => {
-        const cat = document.getElementById("legal-ref-category").value;
-        const title = document.getElementById("legal-ref-title").value.trim();
-        const topicTags = document.getElementById("legal-ref-tags")?.value.trim() || "";
-        const effFrom = document.getElementById("legal-eff-from")?.value || "";
-        const effTo = document.getElementById("legal-eff-to")?.value || "";
-        const rawText = document.getElementById("legal-raw-text").value.trim();
         const fileInput = document.getElementById("legal-file-input");
         const file = fileInput.files[0];
 
-        if (!title) {
-            alert("يرجى إدخال عنوان المرجع أو المادة القانونية.");
+        if (!file) {
+            alert("اختر ملف المكتبة أولاً (PDF أو Word أو ZIP أو صورة).");
             return;
         }
         const reviewedZipDocs=file&&/\.zip$/i.test(file.name)?getReviewedZipDocuments(fileInput):null;
@@ -63,21 +58,13 @@ if (btnSubmitLegalDeposit) {
         const wordReviewConfirmed=Boolean(document.getElementById("legal-word-review-confirm")?.checked&&document.getElementById("legal-word-review-text")?.value.trim());
 
         btnSubmitLegalDeposit.disabled = true;
-        btnSubmitLegalDeposit.textContent = "⏳ جاري إيداع المرجع وفهرسته...";
+        btnSubmitLegalDeposit.textContent = "⏳ جاري رفع الملفات إلى المكتبة...";
 
         const fd = new FormData();
-        fd.append("doc_type", cat);
-        fd.append("title", title);
-        fd.append("topic_tags", topicTags);
-        fd.append("effective_from", effFrom);
-        fd.append("effective_to", effTo);
-        fd.append("raw_text", rawText);
-        if (file) {
-            fd.append("file", file);
-            if(pdfReviewComplete)fd.append("pdf_review_session_id",pdfReviewState.sessionId);
-            if(/\.docx$/i.test(file.name)&&wordReviewConfirmed)fd.append("reviewed_text",document.getElementById("legal-word-review-text").value);
-            if(/\.zip$/i.test(file.name)&&reviewedZipDocs){fd.append("reviewed_zip_texts_json",JSON.stringify(reviewedZipDocs));fd.append("review_confirmed","true");}
-        }
+        fd.append("file", file);
+        if(pdfReviewComplete)fd.append("pdf_review_session_id",pdfReviewState.sessionId);
+        if(/\.docx$/i.test(file.name)&&wordReviewConfirmed)fd.append("reviewed_text",document.getElementById("legal-word-review-text").value);
+        if(/\.zip$/i.test(file.name)&&reviewedZipDocs){fd.append("reviewed_zip_texts_json",JSON.stringify(reviewedZipDocs));fd.append("review_confirmed","true");}
 
         try {
             const res = await fetch("/api/legal/deposit", { method: "POST", body: fd });
@@ -85,12 +72,11 @@ if (btnSubmitLegalDeposit) {
             if (!res.ok) {
             showApiError(res);
         } else if (res.ok) {
-                alert(uploadResultMessage(data));
-                document.getElementById("legal-ref-title").value = "";
-                if (document.getElementById("legal-ref-tags")) document.getElementById("legal-ref-tags").value = "";
-                if (document.getElementById("legal-eff-from")) document.getElementById("legal-eff-from").value = "";
-                if (document.getElementById("legal-eff-to")) document.getElementById("legal-eff-to").value = "";
-                document.getElementById("legal-raw-text").value = "";
+                const statusBox = document.getElementById("legal-deposit-status");
+                if (statusBox) {
+                    statusBox.hidden = false;
+                    statusBox.textContent = uploadResultMessage(data);
+                }
                 fileInput.value = "";
                 document.getElementById("legal-word-review-box").hidden=true;
                 document.getElementById("legal-word-review-text").value="";
@@ -100,62 +86,323 @@ if (btnSubmitLegalDeposit) {
                 showLegalSection("browse");
                 await loadLegalReferencesList();
             } else {
-                alert(apiError(data) || "حدث خطأ أثناء الإيداع.");
+                alert(apiError(data) || "حدث خطأ أثناء الرفع.");
             }
         } finally {
             btnSubmitLegalDeposit.disabled = false;
-            btnSubmitLegalDeposit.textContent = "⚙️ استخلاص النصوص وفهرسة المرجع وإدراجه في المكتبة";
+            btnSubmitLegalDeposit.textContent = "⬆️ رفع الملفات إلى المكتبة";
         }
     });
 }
 
-async function loadLegalReferencesList() {
-    const q = document.getElementById("legal-search-input")?.value || "";
-    const cat = document.getElementById("legal-filter-category")?.value || "";
-    const reviewState = document.getElementById("legal-filter-review")?.value || "";
+// ---------- شجرة فولدرات المكتبة ----------
+let legalRefsCache = [];
+let legalSelectedFolder = null;            // null = كل المكتبة
+const legalExpandedFolders = new Set();
 
+function legalFolderOf(ref) {
+    return String((ref && ref.folder_path) || "").trim();
+}
+
+function buildLegalFolderTree(refs) {
+    const root = { name: "المكتبة القانونية", path: "", children: new Map(), count: 0 };
+    refs.forEach(ref => {
+        root.count += 1;
+        const path = legalFolderOf(ref);
+        if (!path) return;
+        let node = root;
+        let acc = "";
+        path.split("/").map(part => part.trim()).filter(Boolean).forEach(part => {
+            acc = acc ? `${acc}/${part}` : part;
+            if (!node.children.has(part)) node.children.set(part, { name: part, path: acc, children: new Map(), count: 0 });
+            node = node.children.get(part);
+            node.count += 1;
+        });
+    });
+    return root;
+}
+
+function renderLegalTree() {
+    const tree = document.getElementById("legal-tree");
+    if (!tree) return;
+    const root = buildLegalFolderTree(legalRefsCache);
+    const rows = [];
+    rows.push(`<button type="button" class="legal-tree-node legal-tree-root${legalSelectedFolder ? "" : " is-active"}" data-folder="">
+        📚 المكتبة القانونية <span class="legal-tree-count">${root.count}</span></button>`);
+    const walk = (node, depth) => {
+        Array.from(node.children.values())
+            .sort((a, b) => a.name.localeCompare(b.name, "ar"))
+            .forEach(child => {
+                const hasChildren = child.children.size > 0;
+                const expanded = legalExpandedFolders.has(child.path)
+                    || legalSelectedFolder === child.path
+                    || (legalSelectedFolder || "").startsWith(child.path + "/");
+                rows.push(`<div class="legal-tree-row" style="--legal-depth:${depth}">
+                    <button type="button" class="legal-tree-toggle" data-tree-toggle="${escapeHtml(child.path)}" aria-label="فتح أو طوي ${escapeHtml(child.name)}">${hasChildren ? (expanded ? "▾" : "◂") : "•"}</button>
+                    <button type="button" class="legal-tree-node${legalSelectedFolder === child.path ? " is-active" : ""}" data-folder="${escapeHtml(child.path)}">📁 ${escapeHtml(child.name)} <span class="legal-tree-count">${child.count}</span></button>
+                </div>`);
+                if (expanded) walk(child, depth + 1);
+            });
+    };
+    walk(root, 0);
+    tree.innerHTML = rows.join("");
+}
+
+function selectLegalFolder(path) {
+    legalSelectedFolder = path ? path : null;
+    if (path) legalExpandedFolders.add(path);
+    renderLegalTree();
+    renderLegalFiles();
+}
+
+document.getElementById("legal-tree")?.addEventListener("click", (event) => {
+    const toggle = event.target.closest("[data-tree-toggle]");
+    if (toggle) {
+        const path = toggle.getAttribute("data-tree-toggle");
+        if (legalExpandedFolders.has(path)) legalExpandedFolders.delete(path); else legalExpandedFolders.add(path);
+        renderLegalTree();
+        return;
+    }
+    const node = event.target.closest("[data-folder]");
+    if (node) selectLegalFolder(node.getAttribute("data-folder") || "");
+});
+
+// ---------- بطاقات الملفات ----------
+function legalRefCard(ref) {
+    const folder = legalFolderOf(ref) || "جذر المكتبة";
+    const id = Number(ref.id);
+    const chars = Number(ref.content_length || String(ref.snippet || "").length);
+    const code = String(ref.doc_code || "").trim();
+    const hits = Number(ref.match_count || 0);
+    const snippet = String(ref.snippet || "");
+    return `
+        <article class="legal-ref-card" data-ref-id="${id}">
+            <div class="legal-ref-card-head">
+                <div class="legal-ref-meta">
+                    ${code ? `<span class="legal-ref-code" title="كود المستند داخل المنظومة">🏷️ ${escapeHtml(code)}</span>` : ""}
+                    <span class="legal-ref-badge">📁 ${escapeHtml(folder)}</span>
+                    ${referenceReviewButton(ref)}
+                </div>
+                <button type="button" class="legal-ref-delete" onclick="deleteReferenceAndRefresh(${id})">حذف</button>
+            </div>
+            <h4 class="legal-ref-title">${escapeHtml(ref.title)}</h4>
+            <p class="legal-ref-snippet">${escapeHtml(snippet)}${/…$/.test(snippet) ? "" : "…"}${hits > 1 ? ` <span class="legal-ref-hits">(${hits} إصابة في النص)</span>` : ""}</p>
+            <div class="legal-ref-actions">
+                <button type="button" class="legal-ref-expand" data-expand-target="${id}" onclick="toggleReferenceText(${id})">📖 عرض النص كاملاً (${chars} حرف)</button>
+                <button type="button" class="legal-ref-map-btn" onclick="openLegalReferenceMap(${id})">🗺️ خريطة المواد</button>
+            </div>
+            <pre class="legal-ref-fulltext" id="legal-ref-full-${id}" hidden dir="auto"></pre>
+        </article>`;
+}
+
+// عرض النص الكامل داخل نفس الصفحة: زر واحد يفتح النص كله ويطويه، بلا صفحة أخرى
+window.toggleReferenceText = async function (id) {
+    const box = document.getElementById(`legal-ref-full-${Number(id)}`);
+    const button = document.querySelector(`[data-expand-target="${Number(id)}"]`);
+    if (!box) return;
+    if (!box.hidden) {
+        box.hidden = true;
+        if (button) button.textContent = box.dataset.collapsedLabel || "📖 عرض النص كاملاً";
+        return;
+    }
+    if (!box.dataset.loaded) {
+        if (button) { button.dataset.collapsedLabel = button.textContent; button.disabled = true; button.textContent = "⏳ جاري تحميل النص..."; }
+        try {
+            const res = await fetch(`/api/references/${Number(id)}/text`);
+            const data = await res.json();
+            if (!res.ok) throw new Error(apiError(data) || "تعذر تحميل النص الكامل.");
+            box.textContent = (data.content || "").trim() || "لا يوجد نص محفوظ لهذا السجل.";
+            box.dataset.loaded = "1";
+        } catch (error) {
+            if (button) { button.disabled = false; button.textContent = button.dataset.collapsedLabel || "📖 عرض النص كاملاً"; }
+            alert(error.message || "تعذر تحميل النص الكامل.");
+            return;
+        }
+        if (button) button.disabled = false;
+    }
+    box.hidden = false;
+    if (button) button.textContent = "📖 طوي النص";
+};
+
+let legalFullTextResults = null;    // نتائج البحث في النص الكامل من السيرفر
+let legalFullTextQuery = "";
+let legalSearchTimer = null;
+
+function setLegalSearchStatus(text) {
+    const box = document.getElementById("legal-search-status");
+    if (box) box.textContent = text || "";
+}
+
+async function runLegalFullTextSearch(query) {
+    const params = new URLSearchParams({ q: query, limit: "300" });
+    const reviewState = document.getElementById("legal-filter-review")?.value || "";
+    if (reviewState) params.set("state", reviewState);
+    if (legalSelectedFolder) params.set("folder", legalSelectedFolder);
+    const res = await fetch(`/api/references/search?${params.toString()}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(apiError(data) || "تعذر البحث في النص الكامل.");
+    legalFullTextResults = data.references || [];
+    legalFullTextQuery = query;
+    return legalFullTextResults;
+}
+
+function renderLegalFiles() {
+    const container = document.getElementById("legal-references-container");
+    if (!container) return;
+    const query = (document.getElementById("legal-search-input")?.value || "").trim();
+    const lowered = query.toLowerCase();
+    const reviewState = document.getElementById("legal-filter-review")?.value || "";
+    const useFullText = legalFullTextResults !== null && query.length >= 3 && legalFullTextQuery === query;
+
+    let refs;
+    if (useFullText) {
+        refs = legalFullTextResults.slice();   // السيرفر بحث في النص الكامل المخزّن كله
+    } else {
+        refs = legalRefsCache.slice();
+        if (legalSelectedFolder) {
+            refs = refs.filter(ref => {
+                const path = legalFolderOf(ref);
+                return path === legalSelectedFolder || path.startsWith(legalSelectedFolder + "/");
+            });
+        }
+        if (lowered) {
+            refs = refs.filter(ref => String(ref.title || "").toLowerCase().includes(lowered)
+                || String(ref.snippet || "").toLowerCase().includes(lowered)
+                || String(ref.doc_code || "").toLowerCase().includes(lowered)
+                || legalFolderOf(ref).toLowerCase().includes(lowered));
+        }
+        if (reviewState) refs = refs.filter(ref => referenceReviewState(ref) === reviewState);
+    }
+    refs.sort((a, b) => legalFolderOf(a).localeCompare(legalFolderOf(b), "ar") || String(a.title).localeCompare(String(b.title), "ar"));
+
+    updateReviewSummary("legal-review-summary", useFullText ? refs : legalRefsCache, refs.length);
+    const pathBar = document.getElementById("legal-folder-path-bar");
+    if (pathBar) pathBar.textContent = legalSelectedFolder ? `الفولدر الحالي: ${legalSelectedFolder}` : "الفولدر الحالي: كل المكتبة";
+
+    if (!refs.length) {
+        container.innerHTML = `<div class="empty-files-msg">${query
+            ? "لا يوجد نص مطابق في المكتبة كلها."
+            : "لا توجد ملفات مطابقة في هذا الفولدر."}</div>`;
+        return;
+    }
+    container.innerHTML = refs.map(legalRefCard).join("");
+}
+
+async function loadLegalReferencesList() {
     try {
         const res = await fetch("/api/references/list");
         const data = await res.json();
-        let refs = (data.references || []).filter(r => !isTemplateDoc(r));
-        const allRefs = refs;
-
-        if (q.trim()) {
-            const term = q.trim().toLowerCase();
-            refs = refs.filter(r => r.title.toLowerCase().includes(term) || r.snippet.toLowerCase().includes(term));
+        legalRefsCache = (data.references || []).filter(r => !isTemplateDoc(r));
+        if (legalSelectedFolder && !legalRefsCache.some(r => legalFolderOf(r).startsWith(legalSelectedFolder))) {
+            legalSelectedFolder = null;   // الفولدر اختفى بعد الحذف أو التعديل
         }
-        if (cat.trim()) {
-            refs = refs.filter(r => r.sub_category === cat || r.doc_type === cat);
-        }
-        if (reviewState) refs = refs.filter(r => referenceReviewState(r) === reviewState);
-
-        const container = document.getElementById("legal-references-container");
-        if (!container) return;
-        updateReviewSummary("legal-review-summary", allRefs, refs.length);
-        if (!refs.length) {
-            container.innerHTML = `<div class="empty-files-msg">لا توجد مراجع قانونية مطابقة في المكتبة.</div>`;
-            return;
-        }
-
-        container.innerHTML = refs.map(r => `
-            <div style="border:1px solid #cbd5d8; border-right:5px solid #136872; border-radius:10px; padding:14px 18px; margin-bottom:10px; background:#f9fbfb; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-                <div>
-                    <span style="background:#16323c; color:#c59b27; padding:2px 9px; border-radius:6px; font-size:12px; font-weight:bold;">${escapeHtml(r.sub_category || r.doc_type)}</span>
-                    ${referenceReviewButton(r)}
-                    <h4 style="color:#16323c; margin:6px 0 4px 0;">${escapeHtml(r.title)}</h4>
-                    <p style="font-size:13px; color:#556368; line-height:1.5;">${escapeHtml(r.snippet)}...</p>
-                </div>
-                <button type="button" class="btn-clear-action" style="background:#d9534f;" onclick="deleteReferenceAndRefresh(${r.id})">حذف</button>
-            </div>
-        `).join("");
+        renderLegalTree();
+        renderLegalFiles();
     } catch (e) {
         console.error("خطأ في تحميل المكتبة القانونية", e);
     }
 }
 
-document.getElementById("legal-search-input")?.addEventListener("input", loadLegalReferencesList);
-document.getElementById("legal-filter-category")?.addEventListener("change", loadLegalReferencesList);
-document.getElementById("legal-filter-review")?.addEventListener("change", loadLegalReferencesList);
+document.getElementById("legal-search-input")?.addEventListener("input", (event) => {
+    const query = (event.target.value || "").trim();
+    clearTimeout(legalSearchTimer);
+    if (query.length < 3) {
+        legalFullTextResults = null;
+        legalFullTextQuery = "";
+        setLegalSearchStatus("");
+        renderLegalFiles();
+        return;
+    }
+    legalSearchTimer = setTimeout(async () => {
+        setLegalSearchStatus("جارٍ البحث في النص الكامل لكل مراجع المكتبة…");
+        try {
+            const found = await runLegalFullTextSearch(query);
+            setLegalSearchStatus(`بحث في النص الكامل: ${found.length} مرجع مطابق لـ «${query}» من أصل ${legalRefsCache.length}.`);
+        } catch (error) {
+            legalFullTextResults = null;
+            legalFullTextQuery = "";
+            setLegalSearchStatus(error.message || "تعذر البحث في النص الكامل.");
+        }
+        renderLegalFiles();
+    }, 350);
+});
+document.getElementById("legal-filter-review")?.addEventListener("change", () => {
+    const query = (document.getElementById("legal-search-input")?.value || "").trim();
+    if (query.length >= 3 && legalFullTextResults !== null) {
+        void runLegalFullTextSearch(query).then(renderLegalFiles).catch(() => renderLegalFiles());
+        return;
+    }
+    renderLegalFiles();
+});
+
+// ---------- خريطة المواد المستخرجة آليًا ----------
+function legalMapPane() { return document.getElementById("legal-map-pane"); }
+
+async function openLibraryMap() {
+    const pane = legalMapPane();
+    if (!pane) return;
+    pane.hidden = false;
+    const list = document.getElementById("legal-map-list");
+    const units = document.getElementById("legal-map-units");
+    if (units) { units.hidden = true; units.innerHTML = ""; }
+    if (list) list.innerHTML = `<div class="empty-files-msg">جارٍ بناء خريطة المواد…</div>`;
+    try {
+        const res = await fetch("/api/legal/map?limit=300");
+        const data = await res.json();
+        if (!res.ok) throw new Error(apiError(data) || "تعذر بناء خريطة المواد.");
+        const summary = document.getElementById("legal-map-summary");
+        if (summary) {
+            summary.textContent = `${data.document_count} مرجع في المكتبة؛ ${data.unit_count} وحدة مفهرسة آليًا؛ ${data.unmapped_count} مرجع بلا خريطة.`;
+        }
+        if (list) {
+            list.innerHTML = (data.documents || []).map(doc => `
+                <button type="button" class="legal-map-doc${doc.mapped ? "" : " is-unmapped"}" onclick="openLegalReferenceMap(${Number(doc.id)})">
+                    <span class="legal-map-doc-title">${escapeHtml(doc.title)}</span>
+                    <span class="legal-map-doc-meta">${escapeHtml(doc.doc_code || "")} · ${escapeHtml(doc.folder_path || "جذر المكتبة")} · ${doc.unit_count} وحدة · ${doc.char_count} حرف</span>
+                </button>`).join("") || `<div class="empty-files-msg">لا توجد مراجع في المكتبة بعد.</div>`;
+        }
+    } catch (error) {
+        if (list) list.innerHTML = `<div class="empty-files-msg">${escapeHtml(error.message || "تعذر بناء خريطة المواد.")}</div>`;
+    }
+}
+
+window.openLegalReferenceMap = async function (id) {
+    const pane = legalMapPane();
+    const units = document.getElementById("legal-map-units");
+    if (!pane || !units) return;
+    pane.hidden = false;
+    units.hidden = false;
+    units.innerHTML = `<div class="empty-files-msg">جارٍ قراءة خريطة المرجع…</div>`;
+    try {
+        const res = await fetch(`/api/references/${Number(id)}/map`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(apiError(data) || "تعذر قراءة خريطة المرجع.");
+        const title = document.getElementById("legal-map-title");
+        if (title) title.textContent = `🗺️ خريطة: ${data.title}`;
+        if (!data.units || !data.units.length) {
+            units.innerHTML = `<div class="empty-files-msg">هذا المرجع بلا نص مخزّن، فلا خريطة له. أعد إيداعه بنص مقروء ليدخل الخريطة.</div>`;
+            return;
+        }
+        const kindLabel = data.units[0].kind === "page" ? "صفحة" : data.units[0].kind === "article" ? "مادة" : "مقطع";
+        units.innerHTML = `<p class="legal-map-units-head">${data.units.length} ${kindLabel} مستخرجة آليًا من النص المخزّن — بلا مراجعة بشرية، فهي فهرس للوصول لا اعتماد.</p>` +
+            data.units.map(unit => `
+                <div class="legal-map-unit">
+                    <div class="legal-map-unit-head">
+                        <strong>${Number(unit.unit_no) === 0 ? "تمهيد قبل المادة الأولى" : `${kindLabel} ${unit.unit_no}`}</strong>
+                        <span class="legal-map-keywords">${escapeHtml(unit.keywords || "بلا كلمات مفتاحية")}</span>
+                    </div>
+                    <p class="legal-map-unit-preview">${escapeHtml(unit.preview || unit.label || "")}</p>
+                </div>`).join("");
+    } catch (error) {
+        units.innerHTML = `<div class="empty-files-msg">${escapeHtml(error.message || "تعذر قراءة خريطة المرجع.")}</div>`;
+    }
+};
+
+document.getElementById("btn-legal-map")?.addEventListener("click", () => void openLibraryMap());
+document.getElementById("btn-legal-map-close")?.addEventListener("click", () => {
+    const pane = legalMapPane();
+    if (pane) pane.hidden = true;
+});
 
 async function populateUpdateSelect() {
     const sel = document.getElementById("update-target-select");
@@ -165,7 +412,7 @@ async function populateUpdateSelect() {
         const data = await res.json();
         const refs = (data.references || []).filter(r => !isTemplateDoc(r));
         sel.innerHTML = `<option value="">-- اختر المرجع المراد تحديثه --</option>` +
-            refs.map(r => `<option value="${r.id}">${escapeHtml(r.title)} (${escapeHtml(r.sub_category || r.doc_type)})</option>`).join("");
+            refs.map(r => `<option value="${r.id}">${escapeHtml(r.title)} (${escapeHtml(r.folder_path || r.doc_type)})</option>`).join("");
     } catch (e) {
         console.error("خطأ", e);
     }

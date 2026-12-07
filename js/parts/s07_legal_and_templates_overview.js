@@ -307,10 +307,12 @@ async function loadAllReferences() {
                 : legalDocs.map(r => `
                     <div style="border:1px solid #cbd5d8; border-right:4px solid #c59b27; padding:12px; border-radius:8px; margin-bottom:10px; background:#f9fbfb; display:flex; justify-content:space-between; align-items:center;">
                         <div>
-                            <span style="background:#16323c; color:#c59b27; padding:2px 8px; border-radius:4px; font-size:12px;">${escapeHtml(r.doc_type)}</span>
-                            <strong style="color:#16323c; margin-right:8px;">${escapeHtml(r.title)}</strong>
+                            <span style="background:#16323c; color:#c59b27; padding:2px 8px; border-radius:4px; font-size:12px;">${escapeHtml(r.folder_path || r.doc_type)}</span>
+                            <strong style="color:#16323c; margin-right:8px; overflow-wrap:anywhere;">${escapeHtml(r.title)}</strong>
                             ${referenceReviewButton(r)}
-                            <p style="color:#6c7a80; font-size:13px; margin-top:5px;">${escapeHtml(r.snippet)}...</p>
+                            <p class="legal-ref-snippet" style="color:#6c7a80; font-size:13px; margin-top:5px;">${escapeHtml(r.snippet)}…</p>
+                            <button type="button" class="legal-ref-expand" data-expand-target="${Number(r.id)}" onclick="toggleReferenceText(${Number(r.id)})">📖 عرض النص كاملاً (${Number(r.content_length || String(r.snippet || "").length)} حرف)</button>
+                            <pre class="legal-ref-fulltext" id="legal-ref-full-${Number(r.id)}" hidden dir="auto"></pre>
                         </div>
                         <button onclick="deleteReferenceAndRefresh(${r.id})" style="background:#d9534f; color:white; border:none; padding:6px 12px; border-radius:6px; cursor:pointer;">حذف</button>
                     </div>

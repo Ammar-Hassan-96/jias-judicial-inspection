@@ -71,6 +71,7 @@ def init_db():
             target_doc_type TEXT DEFAULT '',
             is_active INTEGER DEFAULT 1,
             is_approved INTEGER DEFAULT 0,
+            folder_path TEXT DEFAULT '',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
@@ -86,6 +87,7 @@ def init_db():
             mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
             sha256 TEXT NOT NULL,
             file_bytes BLOB NOT NULL,
+            folder_path TEXT DEFAULT '',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(reference_id) REFERENCES reference_docs(id) ON DELETE CASCADE
         )
@@ -113,13 +115,20 @@ def init_db():
         ("effective_to", "TEXT DEFAULT ''"),
         ("target_doc_type", "TEXT DEFAULT ''"),
         ("is_active", "INTEGER DEFAULT 1"),
-        ("is_approved", "INTEGER DEFAULT 0")
+        ("is_approved", "INTEGER DEFAULT 0"),
+        # مسار الفولدر داخل المكتبة كما كان في الأرشيف المرفوع (فارغ = جذر المكتبة)
+        ("folder_path", "TEXT DEFAULT ''")
     ]
     for col_name, col_type in new_columns:
         try:
             cursor.execute(f"ALTER TABLE reference_docs ADD COLUMN {col_name} {col_type}")
         except sqlite3.OperationalError:
             pass  # العمود موجود بالفعل
+    # مسار الفولدر للملف الأصلي المحفوظ، ليبقى لمكتبة ZIP ترتيبها كما في الأرشيف
+    try:
+        cursor.execute("ALTER TABLE reference_sources ADD COLUMN folder_path TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass  # العمود موجود بالفعل
             
     conn.commit()
     conn.close()
@@ -178,10 +187,11 @@ def _insert_reference_sources(conn, reference_id: int, sources: list[dict]) -> N
         if not payload:
             continue
         filename = str(source.get("filename") or "ملف المصدر").replace("\\", "/").split("/")[-1]
+        folder_path = str(source.get("folder_path") or "").replace("\\", "/").strip("/").strip()
         mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         conn.execute(
-            "INSERT INTO reference_sources (reference_id, filename, mime_type, sha256, file_bytes) VALUES (?, ?, ?, ?, ?)",
-            (reference_id, filename, mime_type, hashlib.sha256(payload).hexdigest(), payload),
+            "INSERT INTO reference_sources (reference_id, filename, mime_type, sha256, file_bytes, folder_path) VALUES (?, ?, ?, ?, ?, ?)",
+            (reference_id, filename, mime_type, hashlib.sha256(payload).hexdigest(), payload, folder_path),
         )
 
 class VaultAuth(BaseModel):
