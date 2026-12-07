@@ -18,26 +18,36 @@ async def list_guideline_templates():
         derived_status = {}
     conn.close()
 
-    templates = [{
-        "id": r[0],
-        "category": r[1],
-        "title": r[2],
-        "snippet": (r[3] or derived.get(int(r[0]), ""))[:180],
-        "content_length": (len(r[3] or "") or len(derived.get(int(r[0]), ""))),
-        "derived_status": derived_status.get(int(r[0]), ""),
-        "folder_path": r[8] or "",
-        "import_mode": r[9] or "",
-        "target_doc_type": r[4] or r[1],
-        "topic_tags": r[5] or "",
-        "is_active": bool(r[6]),
-        "approved": bool(r[7]),
-        "eligible_for_generation": bool(r[6]) and bool(r[7]) and not ie._experimental_reference(r[2], r[3]),
-        "experimental": ie._experimental_reference(r[2], r[3]),
-        "eligibility_note": ("ملف تدريبي أو تجريبي؛ مستبعد من التوليد" if ie._experimental_reference(r[2], r[3]) else
-                             "غير نشط؛ لن يستخدم" if not r[6] else
-                             "بانتظار المراجعة والاعتماد البشري" if not r[7] else
-                             "اعتماد بشري مسجل؛ راجع ملاءمة النموذج للمحرر")
-    } for r in rows]
+    templates = []
+    for r in rows:
+        text = (r[3] or "") or derived.get(int(r[0]), "")
+        experimental = ie._experimental_reference(r[2], r[3])
+        has_text = bool(text.strip())
+        as_is = (r[9] or "") == "as-is"
+        templates.append({
+            "id": r[0],
+            "category": r[1],
+            "title": r[2],
+            "snippet": text[:180],
+            "content_length": len(text),
+            "text_source": "stored" if (r[3] or "").strip() else ("derived" if has_text else "none"),
+            "derived_status": derived_status.get(int(r[0]), ""),
+            "folder_path": r[8] or "",
+            "import_mode": r[9] or "",
+            "target_doc_type": r[4] or r[1],
+            "topic_tags": r[5] or "",
+            "is_active": bool(r[6]),
+            "approved": bool(r[7]),
+            # نموذج بلا نص مقروء لا يصلح للتوليد: كان يظهر «مؤهل» ثم يفشل التوليد بلا سبب مفهوم.
+            "eligible_for_generation": bool(r[6]) and bool(r[7]) and not experimental and has_text,
+            "experimental": experimental,
+            "eligibility_note": ("ملف تدريبي أو تجريبي؛ مستبعد من التوليد" if experimental else
+                                 "غير نشط؛ لن يستخدم" if not r[6] else
+                                 "لا نص مقروء لهذا النموذج، فلن يُستخدم في التوليد" if not has_text else
+                                 "بانتظار الاعتماد" if not r[7] else
+                                 ("مستورد كما هو ومعتمد تلقائيًا؛ راجع ملاءمته للمحرر" if as_is else
+                                  "اعتماد بشري مسجل؛ راجع ملاءمة النموذج للمحرر"))
+        })
     return {"templates": templates}
 
 # ================= تقديم الواجهة (ملفات مسموحة فقط) =================

@@ -21,11 +21,14 @@ function escapeHtml(str) {
 // دالة لتنسيق عرض كل عنصر (بطاقة عمل) بأمان ضد الرموز الخاصة في النصوص
 function renderWorkItemCard(item) {
     cachedWorkItems[item.id] = item;
+    // كل نوع عمل يعرض اسمه العربي، والحذف يظهر فقط حيث يوجد مسار حذف فعلي في الخادم.
+    const label = (window.categoryLabelAr ? window.categoryLabelAr(item.category) : item.category) || "ملف";
+    const canDelete = Boolean(item.delete_url);
     return `
         <div style="border: 1px solid #cbd5d8; border-right: 5px solid #136872; border-radius: 10px; padding: 15px 20px; margin-bottom: 12px; background: #f9fbfb; text-align: right; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div style="flex: 1; min-width: 250px;">
                 <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px;">
-                    <span style="background: #16323c; color: #c59b27; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: bold;">${escapeHtml(window.categoryLabelAr(item.category))}</span>
+                    <span style="background: #16323c; color: #c59b27; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: bold;">${escapeHtml(label)}</span>
                     ${item.reference_no ? `<span style="background: #e2ecef; color: #16323c; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: bold;">رقم/تاريخ: ${escapeHtml(item.reference_no)}</span>` : ''}
                     ${item.branch ? `<span style="color: #4a6b78; font-size: 13px;">(${escapeHtml(item.branch)})</span>` : ''}
                 </div>
@@ -33,8 +36,8 @@ function renderWorkItemCard(item) {
                 <p style="color: #556368; font-size: 14px; line-height: 1.5;">${escapeHtml(previewText(item.content))}</p>
             </div>
             <div style="display: flex; gap: 8px;">
-                <button onclick="openCachedWorkItem(${item.id})" style="background: #136872; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: bold;">فتح / معاينة</button>
-                <button onclick="deleteWorkItem(${item.id})" style="background: #d9534f; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px;">حذف</button>
+                <button onclick="openCachedWorkItem('${escapeHtml(item.id)}')" style="background: #136872; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: bold;">فتح / معاينة</button>
+                ${canDelete ? `<button onclick="deleteWorkItem('${escapeHtml(item.id)}')" style="background: #d9534f; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px;">حذف</button>` : ""}
             </div>
         </div>
     `;
@@ -43,7 +46,8 @@ function renderWorkItemCard(item) {
 window.openCachedWorkItem = function(id) {
     const item = cachedWorkItems[id];
     if (!item) return;
-    window.viewItemDetails(item.category, item.title, item.reference_no, item.branch, item.content);
+    const label = (window.categoryLabelAr ? window.categoryLabelAr(item.category) : item.category) || "ملف";
+    window.viewItemDetails(label, item.title, item.reference_no, item.branch, item.content);
 };
 
 // 1. تنفيذ عملية البحث
@@ -66,7 +70,7 @@ async function performSearch() {
             searchResultsContainer.innerHTML = `
                 <div class="empty-search-icon">📭</div>
                 <h3>لا توجد نتائج مطابقة لـ "${escapeHtml(query)}"</h3>
-                <p>تأكدي من كتابة رقم الفحص، اسم العضو، أو الشهر بشكل صحيح.</p>
+                <p>تأكد من كتابة رقم الفحص، اسم العضو، أو الشهر بشكل صحيح.</p>
             `;
         } else {
             searchResultsContainer.innerHTML = `
@@ -86,7 +90,7 @@ async function loadAllSavedFiles() {
         const data = await res.json();
 
         if (!data.results || data.results.length === 0) {
-            savedFilesList.innerHTML = `<div class="empty-files-msg">لا توجد ملفات عمل محفوظة حتى الآن..</div>`;
+            savedFilesList.innerHTML = `<div class="empty-files-msg">لا توجد ملفات عمل محفوظة حتى الآن.</div>`;
         } else {
             savedFilesList.innerHTML = data.results.map(item => renderWorkItemCard(item)).join("");
         }
@@ -105,8 +109,10 @@ async function loadSavedMemos() {
         const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
         const data = await response.json();
         if (!response.ok) throw new Error(response.__detail || "تعذر تحميل المذكرات.");
-        let rows = (data.results || []).filter(item =>
-            /مذكرة|مسودة/i.test(`${item.category || ""} ${item.title || ""}`));
+        let rows = (data.results || []).filter(item => {
+            const label = (window.categoryLabelAr ? window.categoryLabelAr(item.category) : item.category) || "";
+            return /مذكرة|مسودة/.test(`${label} ${item.title || ""}`);
+        });
         if (type === "inspection") rows = rows.filter(item => /فحص/.test(item.category || ""));
         if (type === "report") rows = rows.filter(item => !/فحص/.test(item.category || ""));
         if (!rows.length) {
@@ -132,9 +138,16 @@ document.getElementById("memos-clear-btn")?.addEventListener("click", () => {
 
 // 3. حذف ملف عمل
 window.deleteWorkItem = async function(id) {
+    const item = cachedWorkItems[id];
+    const url = item && item.delete_url;
+    if (!url) {
+        alert("هذا العنصر لا يُحذف من هنا؛ افتح شاشته الأصلية واحذفه منها.");
+        return;
+    }
     if (!confirm("هل تؤكد حذف هذا الملف نهائياً من المنظومة؟")) return;
 
-    await fetch(`/api/items/${id}`, { method: "DELETE" });
+    const res = await fetch(url, { method: "DELETE" });
+    if (!res.ok) { showApiError(res, "تعذر حذف الملف."); return; }
     await loadAllSavedFiles();
     if (searchInput && searchInput.value.trim()) {
         await performSearch();

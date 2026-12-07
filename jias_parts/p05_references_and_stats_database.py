@@ -314,16 +314,6 @@ import longdoc_engine as ldoc
 import completed_case_service as casecore
 
 
-def _require_usable_template(conn, template_id):
-    row = conn.execute(
-        "SELECT doc_type, title, content, is_active, is_approved FROM reference_docs WHERE id=?",
-        (template_id,)).fetchone()
-    if (not row or 'نموذج استرشادي' not in (row[0] or '') or not row[3] or not row[4]
-            or ie._experimental_reference(row[1], row[2])):
-        raise HTTPException(
-            409,
-            "النموذج المختار تجريبي أو غير معتمد أو غير نشط؛ لن يُستخدم في التوليد. اختر نموذجًا صالحًا أو تابع دون نموذج." )
-    return row
 
 
 def _completed_case_refs(items, incident_date):

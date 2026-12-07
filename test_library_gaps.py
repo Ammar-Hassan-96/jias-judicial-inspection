@@ -71,7 +71,8 @@ with c:
     # (و) خريطة المكتبة: السجل القديم له وحدات، والمستورد كما هو بلا وحدات (لا نص)
     lib = c.get("/api/legal/map", headers=h).json()
     out["library_map"] = {"documents": lib["document_count"], "units": lib["unit_count"],
-                          "unmapped": lib["unmapped_count"]}
+                          "unmapped": lib["unmapped_count"],
+                          "no_map": lib.get("no_map_count", 0)}
 
     # (ز) صورة داخل مذكرة، ثم داخل ملف Word المصدَّر
     memo = c.post("/api/memos", headers=h, json={"subject": "مذكرة بصور", "facts": "وقائع الفحص",
@@ -156,7 +157,10 @@ class LibraryGaps(unittest.TestCase):
     def test_library_map_counts_only_documents_with_text(self):
         self.assertGreaterEqual(self.data["library_map"]["documents"], 2)
         self.assertGreater(self.data["library_map"]["units"], 0)
-        self.assertGreaterEqual(self.data["library_map"]["unmapped"], 2, "المستورد كما هو بلا وحدات")
+        # المستورد كما هو له نص مقروء من ملفه ولا وحدات له، فلا يُعدّ «بلا نص»:
+        # «unmapped» صارت تعني «لا نص مقروء إطلاقًا»، و«no_map» تعني «نص بلا خريطة مواد».
+        self.assertGreaterEqual(self.data["library_map"]["no_map"], 2, "المستورد كما هو بلا وحدات")
+        self.assertEqual(self.data["library_map"]["unmapped"], 0, "لا يُقال «بلا نص» عن ملف نصه مقروء")
 
     def test_memo_image_lands_inside_exported_word(self):
         self.assertEqual(self.data["image_upload"]["saved"], 1)

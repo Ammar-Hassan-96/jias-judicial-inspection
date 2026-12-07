@@ -150,8 +150,18 @@ def select_template(conn, kind, normalize, tokenize, query_text):
     if not exact: return None
     q=set(tokenize(query_text)); exact.sort(key=lambda r:(-len(q & set(tokenize(r[4] or ''))),-r[0]))
     r=exact[0]
+    template_text = r[2] or ''
+    if not template_text.strip():
+        # النموذج المستورد كما هو: نصه المقروء آليًا هو المتاح لاستخراج العناوين.
+        try:
+            row = conn.execute("SELECT text FROM reference_derived_text WHERE reference_id=? "
+                               "AND status='ready' AND COALESCE(text,'') <> '' ORDER BY id LIMIT 1",
+                               (r[0],)).fetchone()
+            template_text = (row[0] if row else '') or ''
+        except Exception:
+            template_text = ''
     headings=[]
-    for line in r[2].splitlines():
+    for line in template_text.splitlines():
         s=line.strip()
         if len(s)<95 and re.match(r'^(?:أول[اًًا]*|ثاني[اًًا]*|ثالث[اًًا]*|رابع[اًًا]*|خامس[اًًا]*|سادس[اًًا]*|لذلك\s+نرى)\s*[:：]',s): headings.append(s)
     return {'id':r[0],'title':r[1],'headings':headings,'reason':'مطابقة نوع المحرر حرفيًا بعد التطبيع، ثم تداخل الكلمات المفتاحية، ثم الأحدث عند التساوي؛ مطابقة آلية تحتاج مراجعة.'}

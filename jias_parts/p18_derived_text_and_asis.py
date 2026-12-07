@@ -262,8 +262,8 @@ _DERIVED_FAILED_STATES = ("failed", "no_text", "unsupported", "no_file")
 def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> None:
     """يحدّث نص السجل المشتق، ويسقط الاعتماد التلقائي لأي ملف لم يُستخرج نصه.
 
-    القاعدة المعتمدة عند العميل: المستورد كما هو يدخل معتمدًا، لكن ملفًا بلا نص مستخرج
-    لا يُعتمد ولا يُستشهد به. فإن فشل الاستخراج سقط الاعتماد، وإن نجح بعد إعادة المحاولة عاد.
+    المستورد كما هو يدخل معتمدًا، لكن ملفًا بلا نص مستخرج لا يُعتمد ولا يُستشهد به؛
+    فإن فشل الاستخراج سقط الاعتماد، وإن نجح بعد إعادة المحاولة عاد.
     """
     conn = sqlite3.connect(DB_NAME)
     try:
@@ -373,38 +373,21 @@ CLEAR_LIBRARY_PHRASE = "حذف المكتبة"
 _LIBRARY_SCOPE = "doc_type = 'مرجع قانوني مودع للمراجعة'"   # المودَع فقط؛ لا يمس المرجع المبني داخل البرنامج ولا النماذج"
 
 
-def _library_breakdown(rows) -> dict:
-    """تقسيم سجلات نطاق واحد: مؤهل، بانتظار اعتماد، غير نشط، مستبعد كتجريبي."""
-    counts = {"total": len(rows), "eligible": 0, "pending": 0, "inactive": 0, "excluded": 0}
-    for title, content, active, approved in rows:
-        if not active:
-            counts["inactive"] += 1
-            continue
-        if ie._experimental_reference(title, content):
-            counts["excluded"] += 1
-            continue
-        if approved:
-            counts["eligible"] += 1
-        else:
-            counts["pending"] += 1
-    return counts
-
-
 def _library_counts(conn, include_templates: bool = False) -> dict:
-    """المصدر الوحيد لأرقام المكتبة والنماذج: تفريغ المكتبة وصفحة الحالة بيقروا من هنا معًا."""
-    legal_rows = conn.execute(
-        "SELECT COALESCE(title,''), COALESCE(content,''), COALESCE(is_active,0), COALESCE(is_approved,0) "
-        f"FROM reference_docs WHERE {_LIBRARY_SCOPE}").fetchall()
-    template_rows = conn.execute(
-        "SELECT COALESCE(title,''), COALESCE(content,''), COALESCE(is_active,0), COALESCE(is_approved,0) "
-        "FROM reference_docs WHERE doc_type LIKE '%نموذج استرشادي%'").fetchall()
+    where = "" if include_templates else f"WHERE {_LIBRARY_SCOPE}"
+    references = conn.execute(f"SELECT COUNT(*) FROM reference_docs {where}").fetchone()[0]
     files = conn.execute(
         f"SELECT COUNT(*) FROM reference_sources WHERE reference_id IN "
-        f"(SELECT id FROM reference_docs WHERE {_LIBRARY_SCOPE})").fetchone()[0]
-    legal = _library_breakdown(legal_rows)
-    templates = _library_breakdown(template_rows)
-    return {"references": legal["total"], "files": int(files), "templates": templates["total"],
-            "legal_counts": legal, "template_counts": templates}
+        f"(SELECT id FROM reference_docs {where})").fetchone()[0]
+    templates = conn.execute(
+        "SELECT COUNT(*) FROM reference_docs WHERE doc_type LIKE '%نموذج استرشادي%'").fetchone()[0]
+    # كل ما يظهر في شجرة المكتبة: المستورد + المرجع المبني داخل البرنامج.
+    # الرقم هنا كان 3 وفي شاشة المكتبة 4، بلا سطر يشرح الفرق.
+    total_references = conn.execute(
+        "SELECT COUNT(*) FROM reference_docs WHERE doc_type NOT LIKE '%نموذج استرشادي%'").fetchone()[0]
+    return {"references": int(references), "files": int(files), "templates": int(templates),
+            "total_references": int(total_references),
+            "built_in_references": int(total_references) - int(references)}
 
 
 def _open_library_conn():

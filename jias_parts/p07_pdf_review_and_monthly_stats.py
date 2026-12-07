@@ -354,14 +354,6 @@ def extract_document_for_deposit(file_bytes: bytes, filename: str) -> tuple[str,
         raise HTTPException(status_code=422, detail="لم يتم استخراج نص من الملف. تحقق من سلامته أو استخدم نسخة قابلة للقراءة.")
     return text, {}
 
-def _pdf_review_prefix(filename: str, diagnostics: dict) -> str:
-    note = pdf_diagnostic_message(diagnostics)
-    if not note:
-        return f"[ملف المصدر: {os.path.basename(filename)}]\n[حالة الاستخراج: نص مستخرج؛ يلزم مقابلة الأصل قبل الاعتماد]\n\n"
-    return (f"[ملف المصدر: {os.path.basename(filename)}]\n"
-            f"[حالة الاستخراج: جزئي؛ {note}]\n"
-            "[لا تعتمد هذا المرجع قبل مراجعة الصفحات المذكورة في ملفه الأصلي]\n\n")
-
 _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 def _docx_xml_text(file_bytes: bytes) -> str:

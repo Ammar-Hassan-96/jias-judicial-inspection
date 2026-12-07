@@ -169,6 +169,20 @@ def _backfill_library_index():
 _backfill_library_index()
 
 
+def _derived_raw_texts(conn) -> dict:
+    """نص مشتق خام (غير مطبَّع) لكل سجل: لأطوال النص المعروضة، لا للبحث."""
+    parts = {}
+    try:
+        for rid, text in conn.execute(
+                "SELECT reference_id, text FROM reference_derived_text WHERE status='ready' ORDER BY id").fetchall():
+            parts.setdefault(int(rid), []).append(str(text or ""))
+    except Exception:
+        return {}
+    # نص واحد بلا إضافات (حتى تتطابق الأطوال المعروضة في كل الشاشات)، والملفات المتعددة تُجمع بفاصل.
+    return {rid: (texts[0] if len(texts) == 1 else "\n\n".join(t for t in texts if t.strip()))
+            for rid, texts in parts.items()}
+
+
 # ---------------------------- البحث في النص الكامل ----------------------------
 def _match_snippet(content: str, tokens: list, width: int = 260) -> str:
     text = str(content or "")
@@ -192,6 +206,7 @@ def search_references_fulltext(q: str = "", folder: str = "", state: str = "", l
             "SELECT id, doc_type, sub_category, title, COALESCE(folder_path,''), COALESCE(doc_code,''), "
             "content, COALESCE(search_blob,''), is_active, is_approved FROM reference_docs ORDER BY id DESC").fetchall()
         derived = _derived_search_texts(conn)     # نص مشتق للبحث فقط، من جدول منفصل
+        derived_raw = _derived_raw_texts(conn)    # النص الخام: لأطوال العرض
     finally:
         conn.close()
     results = []
@@ -214,7 +229,11 @@ def search_references_fulltext(q: str = "", folder: str = "", state: str = "", l
             "id": row[0], "doc_type": row[1], "sub_category": row[2], "title": row[3],
             "folder_path": row[4], "doc_code": row[5],
             "snippet": _match_snippet(row[6] or derived.get(int(row[0]), ""), tokens),
-            "content_length": len(row[6] or ""),
+            # نفس طول العرض في بقية الشاشات: النص المحفوظ أو المقروء آليًا من الملف المستورد.
+            "content_length": len(row[6] or "") or len(derived_raw.get(int(row[0]), "")),
+            "readable_length": len(row[6] or "") or len(derived_raw.get(int(row[0]), "")),
+            "text_source": ("stored" if (row[6] or "").strip() else
+                            "derived" if derived.get(int(row[0])) else "none"),
             "is_active": bool(row[8]), "approved": bool(row[9]),
             "experimental": experimental, "review_state": review_state,
             "match_count": hits,
@@ -237,8 +256,21 @@ def get_reference_map(ref_id: int):
             "WHERE reference_id=? ORDER BY unit_no", (ref_id,)).fetchall()
     finally:
         conn.close()
+    stored_chars = 0
+    derived_chars = 0
+    try:
+        with closing(sqlite3.connect(DB_NAME)) as conn2:
+            stored_chars = int(conn2.execute(
+                "SELECT COALESCE(length(content),0) FROM reference_docs WHERE id=?", (ref_id,)).fetchone()[0] or 0)
+            derived_chars = int(conn2.execute(
+                "SELECT COALESCE(SUM(length(text)),0) FROM reference_derived_text "
+                "WHERE reference_id=? AND status='ready'", (ref_id,)).fetchone()[0] or 0)
+    except Exception:
+        pass
     return {"id": ref_id, "title": row[0], "doc_code": row[1], "folder_path": row[2],
             "unit_count": len(units),
+            "char_count": stored_chars or derived_chars,
+            "text_source": "stored" if stored_chars else ("derived" if derived_chars else "none"),
             "units": [{"unit_no": u[0], "kind": u[1], "label": u[2], "keywords": u[3],
                        "char_start": u[4], "char_end": u[5], "preview": u[6]} for u in units]}
 
@@ -254,24 +286,44 @@ def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
             "COALESCE(r.search_blob,''), length(r.content), "
             "(SELECT COUNT(*) FROM reference_units u WHERE u.reference_id=r.id) "
             "FROM reference_docs r ORDER BY r.id DESC").fetchall()
+        derived = _derived_raw_texts(conn)
+        try:
+            pending_ids = {int(d[0]) for d in conn.execute(
+                "SELECT DISTINCT reference_id FROM reference_derived_text "
+                "WHERE status IN ('pending','retry')").fetchall()}
+        except Exception:
+            pending_ids = set()
     finally:
         conn.close()
-    docs, total_units, unmapped = [], 0, 0
+    docs, total_units, unmapped, no_map, pending = [], 0, 0, 0, 0
     for row in rows:
         if "نموذج استرشادي" in (row[4] or ""):
             continue
         units = row[7] or 0
         total_units += units
-        if units == 0:
+        stored_chars = row[6] or 0
+        derived_chars = len(derived.get(int(row[0]), ""))
+        # الملف المستورد كما هو ليس له نص مخزّن، لكن نصه المقروء آليًا موجود.
+        # كان يظهر «0 حرف» و«بلا خريطة» ويُطلب إعادة إيداعه، وهي نصيحة لا تُغيّر شيئًا.
+        chars = stored_chars or derived_chars
+        text_source = "stored" if stored_chars else ("derived" if derived_chars else "none")
+        if chars == 0 and int(row[0]) in pending_ids:
+            pending += 1
+        elif chars == 0:
             unmapped += 1
+        elif units == 0:
+            no_map += 1
         if only_missing and units:
             continue
         if tokens and not all(token in (row[5] or "") for token in tokens):
             continue
         docs.append({"id": row[0], "title": row[1], "doc_code": row[2], "folder_path": row[3],
-                     "unit_count": units, "char_count": row[6] or 0,
+                     "unit_count": units, "char_count": chars, "stored_char_count": stored_chars,
+                     "text_source": text_source,
+                     "reading_pending": chars == 0 and int(row[0]) in pending_ids,
                      "mapped": units > 0})
-    return {"document_count": len(docs), "unit_count": total_units, "unmapped_count": unmapped,
+    return {"document_count": len(docs), "unit_count": total_units,
+            "unmapped_count": unmapped, "no_map_count": no_map, "reading_pending_count": pending,
             "documents": docs[:max(1, min(limit, 500))]}
 
 

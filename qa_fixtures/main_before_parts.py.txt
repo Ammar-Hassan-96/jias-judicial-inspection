@@ -991,15 +991,15 @@ async def system_health():
     excluded_reference_count = excluded_template_count = 0
     pending_reference_count = pending_template_count = 0
     library_total = library_eligible = library_unapproved = library_inactive = 0
-    library_templates = library_templates_eligible = library_templates_pending = 0
+    imported_reference_count = human_approved_reference_count = 0
     library_counts_error = ""
     try:
         with closing(sqlite3.connect(DB_NAME)) as conn:
             documents = conn.execute(
                 "SELECT COALESCE(doc_type,''), COALESCE(title,''), COALESCE(content,''), "
-                "COALESCE(is_active,0), COALESCE(is_approved,0) FROM reference_docs").fetchall()
-            # نفس استعلام تفريغ المكتبة بالحرف، على نفس الاتصال: رقم واحد ومصدر واحد
-            scoped = _library_counts(conn)
+                "COALESCE(is_active,0), COALESCE(is_approved,0), COALESCE(import_mode,'') "
+                "FROM reference_docs").fetchall()
+        library_total = 0
         active_documents = [row for row in documents if row[3]]
         reference_counts = ie.reference_readiness_counts(active_documents)
         reference_count = reference_counts["active_legal_reference_count"]
@@ -1008,15 +1008,26 @@ async def system_health():
         excluded_template_count = reference_counts["excluded_training_template_count"]
         pending_reference_count = reference_counts["pending_legal_reference_count"]
         pending_template_count = reference_counts["pending_reference_template_count"]
-        legal_counts = scoped["legal_counts"]
-        template_counts = scoped["template_counts"]
-        library_total = legal_counts["total"]
-        library_eligible = legal_counts["eligible"]
-        library_unapproved = legal_counts["pending"]
-        library_inactive = legal_counts["inactive"]
-        library_templates = template_counts["total"]
-        library_templates_eligible = template_counts["eligible"]
-        library_templates_pending = template_counts["pending"]
+        for doc_type, title, content, active, approved, import_mode in documents:
+            if 'نموذج استرشادي' in doc_type:
+                continue
+            # «المراجع القانونية» لا تشمل النماذج الاسترشادية: كانت تُحسب معها فيظهر «المكتبة فيها 7 سجل»
+            # بينما المكتبة القانونية نفسها لا تعرض إلا غير النماذج.
+            library_total += 1
+            if not active:
+                library_inactive += 1
+                continue
+            if ie._experimental_reference(title, content):
+                continue
+            if approved:
+                library_eligible += 1
+                # المستورد كما هو يُعتمد آليًا من لحظة الاستيراد (قرار العميل)؛ فلا يوصف بأنه «اعتماد بشري».
+                if (import_mode or "") == "as-is":
+                    imported_reference_count += 1
+                else:
+                    human_approved_reference_count += 1
+            else:
+                library_unapproved += 1
     except Exception as exc:
         library_counts_error = f"{type(exc).__name__}: {exc}"
 
@@ -1092,55 +1103,18 @@ async def system_health():
         "library_reference_eligible": library_eligible,
         "library_reference_unapproved": library_unapproved,
         "library_reference_inactive": library_inactive,
-        "library_template_total": library_templates,
-        "library_template_eligible": library_templates_eligible,
-        "library_template_pending": library_templates_pending,
         "library_counts_error": library_counts_error,
         "active_reference_template_count": template_count,
         "excluded_training_reference_count": excluded_reference_count,
         "excluded_training_template_count": excluded_template_count,
         "pending_legal_reference_count": pending_reference_count,
         "pending_reference_template_count": pending_template_count,
+        "imported_reference_count": imported_reference_count,
+        "human_approved_reference_count": human_approved_reference_count,
         "all_processing_local": True,
     }
 
 # --- مسارات البحث وإدارة ملفات العمل ---
-@app.get("/api/search")
-def search_work_items(q: str = ""):
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    
-    if q.strip():
-        search_term = f"%{q.strip()}%"
-        cursor.execute("""
-            SELECT id, category, reference_no, title, branch, content, created_at 
-            FROM work_items 
-            WHERE title LIKE ? OR reference_no LIKE ? OR category LIKE ? OR branch LIKE ? OR content LIKE ?
-            ORDER BY id DESC
-        """, (search_term, search_term, search_term, search_term, search_term))
-    else:
-        cursor.execute("""
-            SELECT id, category, reference_no, title, branch, content, created_at 
-            FROM work_items 
-            ORDER BY id DESC
-        """)
-        
-    rows = cursor.fetchall()
-    conn.close()
-    
-    results = [
-        {
-            "id": r[0],
-            "category": r[1],
-            "reference_no": r[2],
-            "title": r[3],
-            "branch": r[4],
-            "content": r[5],
-            "created_at": r[6]
-        } for r in rows
-    ]
-    return {"results": results}
-
 @app.post("/api/items")
 def create_work_item(item: WorkItemCreate):
     conn = sqlite3.connect(DB_NAME)
@@ -1165,6 +1139,14 @@ def delete_work_item(item_id: int):
 
 
 # --- مسارات المكتبة القانونية والنماذج الاسترشادية (PDF / DOCX / ZIP) ---
+def _pdf_review_prefix(filename: str, diagnostics: dict) -> str:
+    note = pdf_diagnostic_message(diagnostics)
+    if not note:
+        return f"[ملف المصدر: {os.path.basename(filename)}]\n[حالة الاستخراج: نص مستخرج؛ يلزم مقابلة الأصل قبل الاعتماد]\n\n"
+    return (f"[ملف المصدر: {os.path.basename(filename)}]\n"
+            f"[حالة الاستخراج: جزئي؛ {note}]\n"
+            "[لا تعتمد هذا المرجع قبل مراجعة الصفحات المذكورة في ملفه الأصلي]\n\n")
+
 @app.post("/api/document-review/word-preview")
 async def preview_word_deposit(file: UploadFile = File(...)):
     filename = os.path.basename((file.filename or "").replace("\\", "/"))
@@ -1623,16 +1605,6 @@ import longdoc_engine as ldoc
 import completed_case_service as casecore
 
 
-def _require_usable_template(conn, template_id):
-    row = conn.execute(
-        "SELECT doc_type, title, content, is_active, is_approved FROM reference_docs WHERE id=?",
-        (template_id,)).fetchone()
-    if (not row or 'نموذج استرشادي' not in (row[0] or '') or not row[3] or not row[4]
-            or ie._experimental_reference(row[1], row[2])):
-        raise HTTPException(
-            409,
-            "النموذج المختار تجريبي أو غير معتمد أو غير نشط؛ لن يُستخدم في التوليد. اختر نموذجًا صالحًا أو تابع دون نموذج." )
-    return row
 
 
 def _completed_case_refs(items, incident_date):
@@ -3146,14 +3118,6 @@ def extract_document_for_deposit(file_bytes: bytes, filename: str) -> tuple[str,
     if not text.strip():
         raise HTTPException(status_code=422, detail="لم يتم استخراج نص من الملف. تحقق من سلامته أو استخدم نسخة قابلة للقراءة.")
     return text, {}
-
-def _pdf_review_prefix(filename: str, diagnostics: dict) -> str:
-    note = pdf_diagnostic_message(diagnostics)
-    if not note:
-        return f"[ملف المصدر: {os.path.basename(filename)}]\n[حالة الاستخراج: نص مستخرج؛ يلزم مقابلة الأصل قبل الاعتماد]\n\n"
-    return (f"[ملف المصدر: {os.path.basename(filename)}]\n"
-            f"[حالة الاستخراج: جزئي؛ {note}]\n"
-            "[لا تعتمد هذا المرجع قبل مراجعة الصفحات المذكورة في ملفه الأصلي]\n\n")
 
 _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
@@ -6154,6 +6118,20 @@ def _backfill_library_index():
 _backfill_library_index()
 
 
+def _derived_raw_texts(conn) -> dict:
+    """نص مشتق خام (غير مطبَّع) لكل سجل: لأطوال النص المعروضة، لا للبحث."""
+    parts = {}
+    try:
+        for rid, text in conn.execute(
+                "SELECT reference_id, text FROM reference_derived_text WHERE status='ready' ORDER BY id").fetchall():
+            parts.setdefault(int(rid), []).append(str(text or ""))
+    except Exception:
+        return {}
+    # نص واحد بلا إضافات (حتى تتطابق الأطوال المعروضة في كل الشاشات)، والملفات المتعددة تُجمع بفاصل.
+    return {rid: (texts[0] if len(texts) == 1 else "\n\n".join(t for t in texts if t.strip()))
+            for rid, texts in parts.items()}
+
+
 # ---------------------------- البحث في النص الكامل ----------------------------
 def _match_snippet(content: str, tokens: list, width: int = 260) -> str:
     text = str(content or "")
@@ -6177,6 +6155,7 @@ def search_references_fulltext(q: str = "", folder: str = "", state: str = "", l
             "SELECT id, doc_type, sub_category, title, COALESCE(folder_path,''), COALESCE(doc_code,''), "
             "content, COALESCE(search_blob,''), is_active, is_approved FROM reference_docs ORDER BY id DESC").fetchall()
         derived = _derived_search_texts(conn)     # نص مشتق للبحث فقط، من جدول منفصل
+        derived_raw = _derived_raw_texts(conn)    # النص الخام: لأطوال العرض
     finally:
         conn.close()
     results = []
@@ -6199,7 +6178,11 @@ def search_references_fulltext(q: str = "", folder: str = "", state: str = "", l
             "id": row[0], "doc_type": row[1], "sub_category": row[2], "title": row[3],
             "folder_path": row[4], "doc_code": row[5],
             "snippet": _match_snippet(row[6] or derived.get(int(row[0]), ""), tokens),
-            "content_length": len(row[6] or ""),
+            # نفس طول العرض في بقية الشاشات: النص المحفوظ أو المقروء آليًا من الملف المستورد.
+            "content_length": len(row[6] or "") or len(derived_raw.get(int(row[0]), "")),
+            "readable_length": len(row[6] or "") or len(derived_raw.get(int(row[0]), "")),
+            "text_source": ("stored" if (row[6] or "").strip() else
+                            "derived" if derived.get(int(row[0])) else "none"),
             "is_active": bool(row[8]), "approved": bool(row[9]),
             "experimental": experimental, "review_state": review_state,
             "match_count": hits,
@@ -6222,8 +6205,21 @@ def get_reference_map(ref_id: int):
             "WHERE reference_id=? ORDER BY unit_no", (ref_id,)).fetchall()
     finally:
         conn.close()
+    stored_chars = 0
+    derived_chars = 0
+    try:
+        with closing(sqlite3.connect(DB_NAME)) as conn2:
+            stored_chars = int(conn2.execute(
+                "SELECT COALESCE(length(content),0) FROM reference_docs WHERE id=?", (ref_id,)).fetchone()[0] or 0)
+            derived_chars = int(conn2.execute(
+                "SELECT COALESCE(SUM(length(text)),0) FROM reference_derived_text "
+                "WHERE reference_id=? AND status='ready'", (ref_id,)).fetchone()[0] or 0)
+    except Exception:
+        pass
     return {"id": ref_id, "title": row[0], "doc_code": row[1], "folder_path": row[2],
             "unit_count": len(units),
+            "char_count": stored_chars or derived_chars,
+            "text_source": "stored" if stored_chars else ("derived" if derived_chars else "none"),
             "units": [{"unit_no": u[0], "kind": u[1], "label": u[2], "keywords": u[3],
                        "char_start": u[4], "char_end": u[5], "preview": u[6]} for u in units]}
 
@@ -6239,24 +6235,44 @@ def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
             "COALESCE(r.search_blob,''), length(r.content), "
             "(SELECT COUNT(*) FROM reference_units u WHERE u.reference_id=r.id) "
             "FROM reference_docs r ORDER BY r.id DESC").fetchall()
+        derived = _derived_raw_texts(conn)
+        try:
+            pending_ids = {int(d[0]) for d in conn.execute(
+                "SELECT DISTINCT reference_id FROM reference_derived_text "
+                "WHERE status IN ('pending','retry')").fetchall()}
+        except Exception:
+            pending_ids = set()
     finally:
         conn.close()
-    docs, total_units, unmapped = [], 0, 0
+    docs, total_units, unmapped, no_map, pending = [], 0, 0, 0, 0
     for row in rows:
         if "نموذج استرشادي" in (row[4] or ""):
             continue
         units = row[7] or 0
         total_units += units
-        if units == 0:
+        stored_chars = row[6] or 0
+        derived_chars = len(derived.get(int(row[0]), ""))
+        # الملف المستورد كما هو ليس له نص مخزّن، لكن نصه المقروء آليًا موجود.
+        # كان يظهر «0 حرف» و«بلا خريطة» ويُطلب إعادة إيداعه، وهي نصيحة لا تُغيّر شيئًا.
+        chars = stored_chars or derived_chars
+        text_source = "stored" if stored_chars else ("derived" if derived_chars else "none")
+        if chars == 0 and int(row[0]) in pending_ids:
+            pending += 1
+        elif chars == 0:
             unmapped += 1
+        elif units == 0:
+            no_map += 1
         if only_missing and units:
             continue
         if tokens and not all(token in (row[5] or "") for token in tokens):
             continue
         docs.append({"id": row[0], "title": row[1], "doc_code": row[2], "folder_path": row[3],
-                     "unit_count": units, "char_count": row[6] or 0,
+                     "unit_count": units, "char_count": chars, "stored_char_count": stored_chars,
+                     "text_source": text_source,
+                     "reading_pending": chars == 0 and int(row[0]) in pending_ids,
                      "mapped": units > 0})
-    return {"document_count": len(docs), "unit_count": total_units, "unmapped_count": unmapped,
+    return {"document_count": len(docs), "unit_count": total_units,
+            "unmapped_count": unmapped, "no_map_count": no_map, "reading_pending_count": pending,
             "documents": docs[:max(1, min(limit, 500))]}
 
 
@@ -6839,8 +6855,8 @@ _DERIVED_FAILED_STATES = ("failed", "no_text", "unsupported", "no_file")
 def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> None:
     """يحدّث نص السجل المشتق، ويسقط الاعتماد التلقائي لأي ملف لم يُستخرج نصه.
 
-    القاعدة المعتمدة عند العميل: المستورد كما هو يدخل معتمدًا، لكن ملفًا بلا نص مستخرج
-    لا يُعتمد ولا يُستشهد به. فإن فشل الاستخراج سقط الاعتماد، وإن نجح بعد إعادة المحاولة عاد.
+    المستورد كما هو يدخل معتمدًا، لكن ملفًا بلا نص مستخرج لا يُعتمد ولا يُستشهد به؛
+    فإن فشل الاستخراج سقط الاعتماد، وإن نجح بعد إعادة المحاولة عاد.
     """
     conn = sqlite3.connect(DB_NAME)
     try:
@@ -6950,38 +6966,21 @@ CLEAR_LIBRARY_PHRASE = "حذف المكتبة"
 _LIBRARY_SCOPE = "doc_type = 'مرجع قانوني مودع للمراجعة'"   # المودَع فقط؛ لا يمس المرجع المبني داخل البرنامج ولا النماذج"
 
 
-def _library_breakdown(rows) -> dict:
-    """تقسيم سجلات نطاق واحد: مؤهل، بانتظار اعتماد، غير نشط، مستبعد كتجريبي."""
-    counts = {"total": len(rows), "eligible": 0, "pending": 0, "inactive": 0, "excluded": 0}
-    for title, content, active, approved in rows:
-        if not active:
-            counts["inactive"] += 1
-            continue
-        if ie._experimental_reference(title, content):
-            counts["excluded"] += 1
-            continue
-        if approved:
-            counts["eligible"] += 1
-        else:
-            counts["pending"] += 1
-    return counts
-
-
 def _library_counts(conn, include_templates: bool = False) -> dict:
-    """المصدر الوحيد لأرقام المكتبة والنماذج: تفريغ المكتبة وصفحة الحالة بيقروا من هنا معًا."""
-    legal_rows = conn.execute(
-        "SELECT COALESCE(title,''), COALESCE(content,''), COALESCE(is_active,0), COALESCE(is_approved,0) "
-        f"FROM reference_docs WHERE {_LIBRARY_SCOPE}").fetchall()
-    template_rows = conn.execute(
-        "SELECT COALESCE(title,''), COALESCE(content,''), COALESCE(is_active,0), COALESCE(is_approved,0) "
-        "FROM reference_docs WHERE doc_type LIKE '%نموذج استرشادي%'").fetchall()
+    where = "" if include_templates else f"WHERE {_LIBRARY_SCOPE}"
+    references = conn.execute(f"SELECT COUNT(*) FROM reference_docs {where}").fetchone()[0]
     files = conn.execute(
         f"SELECT COUNT(*) FROM reference_sources WHERE reference_id IN "
-        f"(SELECT id FROM reference_docs WHERE {_LIBRARY_SCOPE})").fetchone()[0]
-    legal = _library_breakdown(legal_rows)
-    templates = _library_breakdown(template_rows)
-    return {"references": legal["total"], "files": int(files), "templates": templates["total"],
-            "legal_counts": legal, "template_counts": templates}
+        f"(SELECT id FROM reference_docs {where})").fetchone()[0]
+    templates = conn.execute(
+        "SELECT COUNT(*) FROM reference_docs WHERE doc_type LIKE '%نموذج استرشادي%'").fetchone()[0]
+    # كل ما يظهر في شجرة المكتبة: المستورد + المرجع المبني داخل البرنامج.
+    # الرقم هنا كان 3 وفي شاشة المكتبة 4، بلا سطر يشرح الفرق.
+    total_references = conn.execute(
+        "SELECT COUNT(*) FROM reference_docs WHERE doc_type NOT LIKE '%نموذج استرشادي%'").fetchone()[0]
+    return {"references": int(references), "files": int(files), "templates": int(templates),
+            "total_references": int(total_references),
+            "built_in_references": int(total_references) - int(references)}
 
 
 def _open_library_conn():
@@ -7316,6 +7315,97 @@ def reference_document_html(ref_id: int):
     html = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\">"
             f"<style>{style}</style></head><body>{body}</body></html>")
     return {"reference_id": ref_id, "filename": filename, "html": html}
+# -*- coding: utf-8 -*-
+"""بحث موحّد في كل أعمال المنظومة المحفوظة.
+
+كان البحث (وقائمة «ملفات العمل المحفوظة» وقائمة «المذكرات المحفوظة») يقرأ جدول
+work_items وحده، فكانت الفحوص المحفوظة والمذكرات والمكاتبات وتقارير الترقيات
+لا تظهر أبدًا مع أنها محفوظة. هذا الجزء يجمعها من جداولها الحقيقية في نتيجة واحدة،
+ويحمّل قبل p12 لأن p12 يلتقط ما لم تلتقطه مسارات /api.
+"""
+@app.get("/api/search")
+def search_work_items(q: str = ""):
+    """بحث واحد يقرأ من كل مكان تُحفظ فيه أعمال المنظومة فعليًا.
+
+    كان يقرأ جدول work_items وحده، فكانت المذكرات والمكاتبات وتقارير الترقيات
+    والفحوص المحفوظة لا تظهر في البحث ولا في قائمة الملفات المحفوظة، مع أنها موجودة.
+    """
+    term = (q or "").strip()
+    results = []
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        def rows(sql):
+            try:
+                return conn.execute(sql).fetchall()
+            except Exception:
+                return []
+
+        def add(source, source_id, category, reference_no, title, branch, content, created_at, delete_url=""):
+            results.append({
+                "id": f"{source}-{source_id}", "source": source, "source_id": source_id,
+                "category": category, "reference_no": reference_no or "", "title": title or "",
+                "branch": branch or "", "content": content or "", "created_at": created_at or "",
+                "delete_url": delete_url,
+            })
+
+        for r in rows("SELECT id, category, reference_no, title, branch, content, created_at "
+                      "FROM work_items ORDER BY id DESC LIMIT 500"):
+            add("work", r[0], r[1], r[2], r[3], r[4], r[5], r[6], f"/api/items/{r[0]}")
+        for r in rows("SELECT id, reference_no, title, inspection_type, analysis_status, draft_ready, "
+                      "created_at, payload_json FROM inspection_records ORDER BY id DESC LIMIT 500"):
+            body = ""
+            try:
+                payload = json.loads(r[7] or "{}")
+                body = str(payload.get("draft_memo") or payload.get("summary") or payload.get("notes") or "")
+            except (ValueError, TypeError):
+                body = ""
+            add("inspection", r[0], "inspection", r[1], r[2], r[3],
+                body or f"حالة التحليل: {r[4] or 'غير محددة'}", r[6],
+                f"/api/inspections/records/{r[0]}")
+        for r in rows("SELECT id, case_ref, subject, facts, legal_basis, request, created_at "
+                      "FROM memo_documents ORDER BY id DESC LIMIT 500"):
+            body = "\n".join(part for part in (r[3], r[4], r[5]) if (part or "").strip())
+            add("memo", r[0], "memo", r[1], r[2], "", body, r[6], f"/api/memos/{r[0]}")
+        for r in rows("SELECT id, work_kind, party_name, ref_no, subject, status, created_at "
+                      "FROM correspondence_workspaces ORDER BY id DESC LIMIT 500"):
+            add("correspondence", r[0], "correspondence", r[3],
+                f"{r[1] or 'مكاتبة'}: {r[4] or ''}", r[2], f"الحالة: {r[5] or ''}", r[6])
+        for r in rows("SELECT id, member_name, member_rank, prosecution_name, period_start, "
+                      "period_end, status, created_at FROM promotion_workspaces ORDER BY id DESC LIMIT 500"):
+            add("promotion", r[0], "promotion", "", f"تقرير ترقية: {r[1] or ''}", r[3],
+                f"الدرجة: {r[2] or ''} | الفترة: {r[4] or ''} إلى {r[5] or ''} | الحالة: {r[6] or ''}", r[7])
+    finally:
+        conn.close()
+
+    if term:
+        needle = term.lower()
+        results = [item for item in results if needle in " ".join(
+            str(item[key]) for key in ("category", "reference_no", "title", "branch", "content")).lower()]
+    results.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+    return {"query": term, "count": len(results), "results": results}
+# -*- coding: utf-8 -*-
+"""صلاحية النموذج للتوليد: جزء مستقل حتى لا يتجاوز p05 حدّ الطول."""
+
+
+def _require_usable_template(conn, template_id):
+    row = conn.execute(
+        "SELECT doc_type, title, content, is_active, is_approved FROM reference_docs WHERE id=?",
+        (template_id,)).fetchone()
+    if (not row or 'نموذج استرشادي' not in (row[0] or '') or not row[3] or not row[4]
+            or ie._experimental_reference(row[1], row[2])):
+        raise HTTPException(
+            409,
+            "النموذج المختار تجريبي أو غير معتمد أو غير نشط؛ لن يُستخدم في التوليد. اختر نموذجًا صالحًا أو تابع دون نموذج." )
+    if not (row[2] or "").strip():
+        # النموذج المستورد كما هو قد لا يكون له نص مخزّن؛ نصه المقروء آليًا يقوم مقامه.
+        readable = conn.execute(
+            "SELECT 1 FROM reference_derived_text WHERE reference_id=? AND status='ready' "
+            "AND COALESCE(text,'') <> '' LIMIT 1", (template_id,)).fetchone()
+        if not readable:
+            raise HTTPException(
+                409,
+                "النموذج المختار بلا نص مقروء، فلن يُستخدم في التوليد. اختر نموذجًا آخر أو أعد رفع النموذج بصيغة فيها نص.")
+    return row
 @app.get("/api/templates/list")
 async def list_guideline_templates():
     conn = sqlite3.connect(DB_NAME)
@@ -7336,26 +7426,36 @@ async def list_guideline_templates():
         derived_status = {}
     conn.close()
 
-    templates = [{
-        "id": r[0],
-        "category": r[1],
-        "title": r[2],
-        "snippet": (r[3] or derived.get(int(r[0]), ""))[:180],
-        "content_length": (len(r[3] or "") or len(derived.get(int(r[0]), ""))),
-        "derived_status": derived_status.get(int(r[0]), ""),
-        "folder_path": r[8] or "",
-        "import_mode": r[9] or "",
-        "target_doc_type": r[4] or r[1],
-        "topic_tags": r[5] or "",
-        "is_active": bool(r[6]),
-        "approved": bool(r[7]),
-        "eligible_for_generation": bool(r[6]) and bool(r[7]) and not ie._experimental_reference(r[2], r[3]),
-        "experimental": ie._experimental_reference(r[2], r[3]),
-        "eligibility_note": ("ملف تدريبي أو تجريبي؛ مستبعد من التوليد" if ie._experimental_reference(r[2], r[3]) else
-                             "غير نشط؛ لن يستخدم" if not r[6] else
-                             "بانتظار المراجعة والاعتماد البشري" if not r[7] else
-                             "اعتماد بشري مسجل؛ راجع ملاءمة النموذج للمحرر")
-    } for r in rows]
+    templates = []
+    for r in rows:
+        text = (r[3] or "") or derived.get(int(r[0]), "")
+        experimental = ie._experimental_reference(r[2], r[3])
+        has_text = bool(text.strip())
+        as_is = (r[9] or "") == "as-is"
+        templates.append({
+            "id": r[0],
+            "category": r[1],
+            "title": r[2],
+            "snippet": text[:180],
+            "content_length": len(text),
+            "text_source": "stored" if (r[3] or "").strip() else ("derived" if has_text else "none"),
+            "derived_status": derived_status.get(int(r[0]), ""),
+            "folder_path": r[8] or "",
+            "import_mode": r[9] or "",
+            "target_doc_type": r[4] or r[1],
+            "topic_tags": r[5] or "",
+            "is_active": bool(r[6]),
+            "approved": bool(r[7]),
+            # نموذج بلا نص مقروء لا يصلح للتوليد: كان يظهر «مؤهل» ثم يفشل التوليد بلا سبب مفهوم.
+            "eligible_for_generation": bool(r[6]) and bool(r[7]) and not experimental and has_text,
+            "experimental": experimental,
+            "eligibility_note": ("ملف تدريبي أو تجريبي؛ مستبعد من التوليد" if experimental else
+                                 "غير نشط؛ لن يستخدم" if not r[6] else
+                                 "لا نص مقروء لهذا النموذج، فلن يُستخدم في التوليد" if not has_text else
+                                 "بانتظار الاعتماد" if not r[7] else
+                                 ("مستورد كما هو ومعتمد تلقائيًا؛ راجع ملاءمته للمحرر" if as_is else
+                                  "اعتماد بشري مسجل؛ راجع ملاءمة النموذج للمحرر"))
+        })
     return {"templates": templates}
 
 # ================= تقديم الواجهة (ملفات مسموحة فقط) =================

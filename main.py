@@ -26,6 +26,8 @@ PARTS = [
     "p17_zip_staging",
     "p18_derived_text_and_asis",
     "p19_document_viewer",
+    "p19_work_search",
+    "p20_template_usability",
     "p12_templates_list_and_static_serving"
 ]
 

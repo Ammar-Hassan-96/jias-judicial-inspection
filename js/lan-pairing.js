@@ -32,7 +32,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!status.lan_enabled) {
         // Small hint only: explains the existing feature, changes nothing.
         const hint = document.createElement("button");
-        hint.type = "button"; hint.id = "lan-hint-btn"; hint.textContent = "فتح على الهاتف أو التابلت؟";
+        hint.type = "button"; hint.id = "lan-hint-btn";
+        // على الهاتف يُعرض «الهاتف» فقط حتى يبقى الزر في سطر واحد؛ سطح المكتب كما هو.
+        hint.innerHTML = '<span class="lan-hint-long">فتح على الهاتف أو التابلت؟</span>' +
+                         '<span class="lan-hint-short">الهاتف</span>';
         hint.addEventListener("click", () => {
             window.jiasToast("لفتح البرنامج على الهاتف أو التابلت:\n1) أغلق البرنامج.\n2) شغّل START_HERE واختر 7.\n" +
                 "3) اتبع العنوان ورمز الاقتران في النافذة السوداء.\nالجهاز لازم يكون على نفس شبكة الواي فاي.");

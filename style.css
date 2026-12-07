@@ -155,6 +155,19 @@ tr:nth-child(even){background:#f8fafb}
   .vault-form-side{padding:20px}
   .form-container h2{font-size:22px}
 }
+#lan-hint-btn .lan-hint-short{display:none}
+@media(max-width:520px){
+  /* شريط علوي بعرض الهاتف: الاسم كامل في سطر أو سطرين، وكل زر في سطر واحد بلا قص */
+  .navbar{flex-wrap:wrap;row-gap:7px;column-gap:8px;padding-inline:10px}
+  .nav-right-group{flex:0 1 auto;min-width:0;gap:8px}
+  .nav-brand{min-width:0;gap:7px;font-size:13.5px}
+  .nav-brand span{max-width:none;overflow:visible;text-overflow:clip;white-space:normal;line-height:1.25}
+  .icon-box{width:32px;height:32px;border-radius:9px}
+  .nav-action{flex:0 0 auto;gap:6px;margin-inline-start:auto}
+  .nav-action button{white-space:nowrap;font-size:11px;padding:5px 8px;min-height:32px}
+  #lan-hint-btn .lan-hint-long{display:none}
+  #lan-hint-btn .lan-hint-short{display:inline}
+}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
 #jias-toasts{position:fixed;top:78px;left:50%;transform:translateX(-50%);z-index:3000;display:flex;flex-direction:column;gap:10px;width:min(560px,calc(100vw - 24px));pointer-events:none}

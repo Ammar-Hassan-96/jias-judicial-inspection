@@ -40,15 +40,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const data = await response.json();
             if (!response.ok) throw new Error(apiError(data) || "تعذر التحقق من حالة التشغيل.");
             const legalCount = Number(data.active_legal_reference_count || 0);
-            // النماذج بعدّادها المستقل من نفس استعلام تفريغ المكتبة، ولا تُخلط بالمراجع القانونية
-            const templateCount = Number(data.library_template_total || 0);
-            const templateEligible = Number(data.library_template_eligible || 0);
-            const templatePending = Number(data.library_template_pending || 0);
-            const templateNote = templateEligible > 0
-                ? `${templateEligible} معتمد بشريًا — يلزم التحقق من الملاءمة`
-                : templateCount > 0
-                    ? `النماذج عندك ${templateCount}، وكلها بانتظار الاعتماد البشري`
-                    : "لا يوجد نموذج في المكتبة بعد";
+            const templateCount = Number(data.active_reference_template_count || 0);
             const excludedLegal = Number(data.excluded_training_reference_count || 0);
             const excludedTemplates = Number(data.excluded_training_template_count || 0);
             const pendingLegal = Number(data.pending_legal_reference_count || 0);
@@ -58,8 +50,12 @@ document.addEventListener("DOMContentLoaded", () => {
             const libraryEligible = Number(data.library_reference_eligible || 0);
             const libraryUnapproved = Number(data.library_reference_unapproved || 0);
             const libraryInactive = Number(data.library_reference_inactive || 0);
+            const importedCount = Number(data.imported_reference_count || 0);
+            const humanCount = Number(data.human_approved_reference_count || 0);
             const libraryNote = libraryEligible > 0
-                ? `${libraryEligible} معتمد بشريًا — يلزم التحقق من المصدر والسريان`
+                ? (importedCount > 0
+                    ? `${libraryEligible} متاح للاستخدام — منها ${importedCount} مستورد كما هو ومعتمد تلقائيًا${humanCount > 0 ? `، و${humanCount} باعتماد بشري` : ""}؛ يلزم التحقق من المصدر والسريان`
+                    : `${libraryEligible} معتمد بشريًا — يلزم التحقق من المصدر والسريان`)
                 : libraryTotal > 0
                     ? `المكتبة فيها ${libraryTotal} سجل؛ ${libraryUnapproved ? `${libraryUnapproved} بانتظار الاعتماد` : ""}${libraryUnapproved && libraryInactive ? " و" : ""}${libraryInactive ? `${libraryInactive} غير نشط` : ""}`
                     : "لا يوجد سجل في المكتبة بعد";
@@ -81,7 +77,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 serviceRow, modelRow,
                 ["سبب اختيار النموذج", !!data.model_reason, data.model_reason ? `${data.model_mode === "manual" ? "يدوي" : "تلقائي"}: ${data.model_reason}` : "لم يُجرَ الفحص التلقائي بعد (النموذج الافتراضي)"],
                 ["المراجع القانونية", libraryEligible > 0, libraryNote],
-                ["النماذج الاسترشادية", templateEligible > 0, templateNote]
+                ["النماذج الاسترشادية", false, templateCount > 0 ? `${templateCount} معتمد للاستخدام — يلزم التحقق من الملاءمة` : pendingTemplates > 0 ? `${pendingTemplates} بانتظار مراجعة النص ومقابلته بالأصل` : excludedTemplates > 0 ? `استُبعد ${excludedTemplates} نموذج تدريبي أو تجريبي` : "لا يوجد نموذج معتمد للتوليد"]
             ];
             systemHealthBox.innerHTML = rows.map(([label, ok, value]) =>
                 `<div class="health-item ${ok ? "health-ready" : "health-review"}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
@@ -92,15 +88,19 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             const templateStatus = document.getElementById("templates-workspace-status");
             if (templateStatus) {
-                templateStatus.textContent = templateNote;
+                templateStatus.textContent = templateCount > 0
+                    ? `يوجد ${templateCount} نموذج معتمد للاستخدام؛ راجع ملاءمته قبل التوليد`
+                    : pendingTemplates > 0
+                        ? `يوجد ${pendingTemplates} نموذج بانتظار المراجعة والاعتماد البشري`
+                    : excludedTemplates > 0
+                        ? `النماذج التجريبية مستبعدة من التوليد (${excludedTemplates})`
+                        : "لا يوجد نموذج مؤهل للتوليد";
                 templateStatus.classList.remove("health-ready");
                 templateStatus.classList.add("health-review");
             }
             const legalStatus = document.getElementById("legal-workspace-status");
             if (legalStatus) {
-                legalStatus.textContent = libraryEligible > 0
-                    ? `يوجد ${libraryEligible} مرجع مسجل الاعتماد البشري؛ تحقق من المصدر والسريان قبل الاستدلال`
-                    : libraryNote;
+                legalStatus.textContent = libraryNote;
                 legalStatus.classList.remove("health-ready");
                 legalStatus.classList.add("health-review");
             }
