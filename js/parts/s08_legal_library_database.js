@@ -311,6 +311,181 @@ document.getElementById("legal-tree")?.addEventListener("click", (event) => {
     if (node) selectLegalFolder(node.getAttribute("data-folder") || "");
 });
 
+// ---------- عارض المستند الأصلي: الملف المحفوظ كما هو، أوفلاين ----------
+const viewerState = { id: 0, kind: "", pages: 0, page: 1, tab: "doc", title: "", note: "" };
+let viewerUrls = [];
+
+function closeViewer() {
+    const overlay = document.getElementById("jias-doc-viewer");
+    if (overlay) overlay.style.display = "none";
+    viewerUrls.forEach(url => { try { URL.revokeObjectURL(url); } catch (e) {} });
+    viewerUrls = [];
+}
+
+function ensureViewer() {
+    if (document.getElementById("jias-doc-viewer")) return;
+    const overlay = document.createElement("div");
+    overlay.id = "jias-doc-viewer";
+    overlay.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(10,25,30,.55);display:none;align-items:center;justify-content:center;padding:18px;";
+    overlay.innerHTML = `
+      <div style="background:#fff;color:#111;border-radius:12px;width:min(1100px,96vw);height:min(88vh,900px);display:flex;flex-direction:column;overflow:hidden;direction:rtl;box-shadow:0 8px 40px rgba(0,0,0,.35)">
+        <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #dde;flex-wrap:wrap">
+          <strong id="jias-doc-title" style="flex:1;min-width:120px;font-size:.95em"></strong>
+          <button type="button" id="jias-doc-tab-doc" class="jias-doc-tab">📄 المستند</button>
+          <button type="button" id="jias-doc-tab-text" class="jias-doc-tab">📝 النص المستخرج</button>
+          <button type="button" id="jias-doc-close">✕ إغلاق</button>
+        </div>
+        <div id="jias-doc-note" style="display:none;padding:6px 14px;background:#fff8e1;color:#8a6d1a;font-size:.85em"></div>
+        <div id="jias-doc-toolbar" style="display:none;align-items:center;gap:8px;padding:6px 14px;border-bottom:1px solid #eef;font-size:.9em"></div>
+        <div id="jias-doc-body" style="flex:1;overflow:auto;background:#f4f6f7;padding:14px;text-align:center"></div>
+      </div>`;
+    document.body.appendChild(overlay);
+    overlay.addEventListener("click", event => { if (event.target === overlay) closeViewer(); });
+    document.getElementById("jias-doc-close").addEventListener("click", closeViewer);
+    document.getElementById("jias-doc-tab-doc").addEventListener("click", () => { viewerState.tab = "doc"; renderViewer(); });
+    document.getElementById("jias-doc-tab-text").addEventListener("click", () => { viewerState.tab = "text"; renderViewer(); });
+    document.addEventListener("keydown", event => { if (event.key === "Escape") closeViewer(); });
+}
+
+window.openReferenceDocument = async function (id, title) {
+    ensureViewer();
+    document.getElementById("jias-doc-viewer").style.display = "flex";
+    viewerState.id = Number(id);
+    viewerState.title = title || "";
+    viewerState.tab = "doc";
+    viewerState.page = 1;
+    viewerState.kind = "";
+    viewerState.pages = 0;
+    viewerState.note = "";
+    document.getElementById("jias-doc-title").textContent = title || "المستند";
+    document.getElementById("jias-doc-body").innerHTML = `<p style="color:#556">جارٍ فتح الملف المحفوظ…</p>`;
+    try {
+        const res = await fetch(`/api/references/${Number(id)}/document`);
+        const info = await res.json();
+        if (!res.ok) throw new Error(apiError(info) || "تعذر فتح المستند.");
+        viewerState.kind = info.kind || "";
+        viewerState.pages = Number(info.pages || 0);
+        viewerState.note = info.note || "";
+        document.getElementById("jias-doc-title").textContent = info.filename || title || "المستند";
+    } catch (error) {
+        document.getElementById("jias-doc-body").innerHTML =
+            `<p style="color:#a33">${escapeHtml(error.message || "تعذر فتح المستند.")}</p>`;
+        return;
+    }
+    renderViewer();
+};
+
+function renderViewer() {
+    const note = document.getElementById("jias-doc-note");
+    note.style.display = viewerState.note ? "block" : "none";
+    note.textContent = viewerState.note || "";
+    document.getElementById("jias-doc-tab-doc").style.fontWeight = viewerState.tab === "doc" ? "700" : "400";
+    document.getElementById("jias-doc-tab-text").style.fontWeight = viewerState.tab === "text" ? "700" : "400";
+    if (viewerState.tab === "text") renderViewerText(); else renderViewerDocument();
+}
+
+async function renderViewerDocument() {
+    const body = document.getElementById("jias-doc-body");
+    const toolbar = document.getElementById("jias-doc-toolbar");
+    toolbar.style.display = "none";
+    toolbar.textContent = "";
+    const kind = viewerState.kind;
+    if (kind === "pdf") {
+        toolbar.style.display = "flex";
+        const counter = document.createElement("span");
+        counter.id = "jias-doc-page-counter";
+        counter.textContent = `${viewerState.page} / ${viewerState.pages || "?"}`;
+        const prev = document.createElement("button"); prev.type = "button"; prev.textContent = "◂ السابقة";
+        prev.onclick = () => { if (viewerState.page > 1) { viewerState.page -= 1; renderViewerDocument(); } };
+        const next = document.createElement("button"); next.type = "button"; next.textContent = "التالية ▸";
+        next.onclick = () => { if (viewerState.page < viewerState.pages) { viewerState.page += 1; renderViewerDocument(); } };
+        const jump = document.createElement("input"); jump.type = "number"; jump.min = "1"; jump.max = String(viewerState.pages || 1);
+        jump.value = String(viewerState.page); jump.style.width = "70px";
+        jump.onchange = () => {
+            const wanted = Math.max(1, Math.min(Number(jump.value) || 1, viewerState.pages || 1));
+            viewerState.page = wanted; renderViewerDocument();
+        };
+        toolbar.append(prev, counter, next, document.createTextNode("انتقل إلى:"), jump);
+        body.innerHTML = `<p style="color:#556">جارٍ رسم الصفحة…</p>`;
+        try {
+            const res = await fetch(`/api/references/${viewerState.id}/document/page/${viewerState.page}`);
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                throw new Error(apiError(data) || "تعذر رسم الصفحة.");
+            }
+            const url = URL.createObjectURL(await res.blob());
+            viewerUrls.push(url);
+            body.innerHTML = "";
+            const img = document.createElement("img");
+            img.src = url; img.alt = `صفحة ${viewerState.page}`;
+            img.style.cssText = "max-width:100%;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.15)";
+            body.appendChild(img);
+        } catch (error) {
+            body.innerHTML = `<p style="color:#a33">${escapeHtml(error.message)}</p>`;
+        }
+        return;
+    }
+    if (kind === "image") {
+        body.innerHTML = `<p style="color:#556">جارٍ تحميل الصورة…</p>`;
+        try {
+            const res = await fetch(`/api/references/${viewerState.id}/document/file`);
+            if (!res.ok) throw new Error("تعذر تحميل الصورة المحفوظة.");
+            const url = URL.createObjectURL(await res.blob());
+            viewerUrls.push(url);
+            body.innerHTML = "";
+            const img = document.createElement("img");
+            img.src = url; img.alt = "المستند";
+            img.style.cssText = "max-width:100%;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.15)";
+            body.appendChild(img);
+        } catch (error) {
+            body.innerHTML = `<p style="color:#a33">${escapeHtml(error.message)}</p>`;
+        }
+        return;
+    }
+    if (kind === "word") {
+        body.innerHTML = `<p style="color:#556">جارٍ تجهيز عرض المستند…</p>`;
+        try {
+            const res = await fetch(`/api/references/${viewerState.id}/document/html`);
+            const data = await res.json();
+            if (!res.ok) throw new Error(apiError(data) || "تعذر عرض ملف Word.");
+            body.innerHTML = "";
+            const frame = document.createElement("iframe");
+            frame.style.cssText = "width:100%;height:100%;border:0;background:#fff";
+            frame.setAttribute("sandbox", "allow-same-origin");
+            frame.srcdoc = data.html || "";
+            body.appendChild(frame);
+        } catch (error) {
+            body.innerHTML = `<p style="color:#a33">${escapeHtml(error.message)}</p>`;
+        }
+        return;
+    }
+    body.innerHTML = `<p style="color:#556">${escapeHtml(viewerState.note || "هذه الصيغة لا تُعرض داخل البرنامج. يمكنك تنزيل الملف الأصلي كما هو.")}</p>`;
+}
+
+async function renderViewerText() {
+    const body = document.getElementById("jias-doc-body");
+    const toolbar = document.getElementById("jias-doc-toolbar");
+    toolbar.style.display = "none";
+    body.innerHTML = `<p style="color:#556">جارٍ تحميل النص المستخرج…</p>`;
+    try {
+        const res = await fetch(`/api/references/${viewerState.id}/text`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(apiError(data) || "تعذر تحميل النص.");
+        const text = String(data.content || "").trim();
+        body.innerHTML = "";
+        const note = document.createElement("p");
+        note.style.cssText = "color:#8a6d1a;font-size:.85em;text-align:right;margin:0 0 8px";
+        note.textContent = data.source_note || (text ? "" : "لا يوجد نص مستخرج لهذا السجل.");
+        const pre = document.createElement("pre");
+        pre.dir = "auto";
+        pre.style.cssText = "white-space:pre-wrap;text-align:right;background:#fff;padding:18px;border-radius:8px;line-height:1.9;font-family:inherit;font-size:1rem";
+        pre.textContent = text || "لا يوجد نص مستخرج لهذا السجل.";
+        body.append(note, pre);
+    } catch (error) {
+        body.innerHTML = `<p style="color:#a33">${escapeHtml(error.message)}</p>`;
+    }
+}
+
 // ---------- بطاقات الملفات ----------
 function legalRefCard(ref) {
     const folder = legalFolderOf(ref) || "جذر المكتبة";
@@ -332,6 +507,7 @@ function legalRefCard(ref) {
             <h4 class="legal-ref-title">${escapeHtml(ref.title)}</h4>
             <p class="legal-ref-snippet">${escapeHtml(snippet)}${/…$/.test(snippet) ? "" : "…"}${hits > 1 ? ` <span class="legal-ref-hits">(${hits} إصابة في النص)</span>` : ""}</p>
             <div class="legal-ref-actions">
+                <button type="button" class="legal-ref-open-doc" onclick="openReferenceDocument(${id}, ${JSON.stringify(String(ref.title || "")).replace(/"/g, "&quot;")})">📄 فتح المستند</button>
                 <button type="button" class="legal-ref-expand" data-expand-target="${id}" onclick="toggleReferenceText(${id})">📖 عرض النص كاملاً (${chars} حرف)</button>
                 <button type="button" class="legal-ref-map-btn" onclick="openLegalReferenceMap(${id})">🗺️ خريطة المواد</button>
             </div>
