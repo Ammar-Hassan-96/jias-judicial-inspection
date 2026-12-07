@@ -295,7 +295,8 @@ async function legalZipLimits(){
 
 function legalZipLimitsText(limits){
     if(!limits)return "";
-    return `الحدود الفعلية الآن: حجم الملف ${limits.max_upload_mb} ميجابايت، عدد ملفات الأرشيف ${limits.zip_max_entries}، وإجمالي ما بعد فك الضغط ${limits.zip_max_total_mb} ميجابايت.`;
+    const mb=(v)=> (v>=1024 && v%1024===0) ? `${v/1024} جيجابايت` : `${v} ميجابايت`;
+    return `الحدود الفعلية الآن: حجم الملف ${mb(limits.max_upload_mb)}، عدد ملفات الأرشيف ${limits.zip_max_entries}، وإجمالي ما بعد فك الضغط ${mb(limits.zip_max_total_mb)}.`;
 }
 
 async function loadLegalZipReview(file,slot){

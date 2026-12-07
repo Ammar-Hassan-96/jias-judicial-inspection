@@ -189,12 +189,12 @@
             fileInput.value = "";
         };
 
-        // لا يظهر شيء حيًّا قبل أن يجيب المحرك أنه جاهز. غير جاهز = زر معطّل + سبب واحد واضح.
-        fetch("/api/voice/status").then(r => r.json()).then(d => {
-            if (d.available) {
-                show("");
-                return;
-            }
+        // لا يظهر شيء حيًّا قبل أن يجيب المحرك أنه جاهز.
+        // ملاحظة مهمة: هذا الطلب يُرسل وقت تحميل الصفحة والخزنة ما زالت مقفلة، فيرد 401.
+        // لذلك لا نعتبر 401 إجابة نهائية: نعيد السؤال بعد فتح الخزنة وعند كل فتح للوحة،
+        // وإلا ظهر سبب عام لا يقول له ما ينقص ولا كيف يثبته.
+        let stopped = false;
+        function paintDisabled(reason) {
             [mic, pick].forEach(b => {
                 b.disabled = true;
                 b.style.opacity = ".5";
@@ -202,11 +202,37 @@
                 b.style.borderColor = "#9aa";
                 b.style.color = "#667";
             });
-            show(d.reason || "البحث الصوتي غير متاح على هذا الجهاز.");
-        }).catch(() => {
-            [mic, pick].forEach(b => { b.disabled = true; b.style.opacity = ".5"; });
-            show("تعذر التحقق من محرك الصوت. أعد تشغيل البرنامج.");
-        });
+            show(reason || "البحث الصوتي غير متاح على هذا الجهاز.");
+        }
+        function paintEnabled() {
+            [mic, pick].forEach(b => {
+                b.disabled = false;
+                b.style.opacity = "";
+                b.style.cursor = "pointer";
+                b.style.borderColor = "#0f766e";
+                b.style.color = "#0f766e";
+            });
+        }
+        function refreshStatus() {
+            return fetch("/api/voice/status").then(r => r.json().then(d => ({ ok: r.ok, d })).catch(() => ({ ok: r.ok, d: {} })))
+                .then(({ ok, d }) => {
+                    if (!ok) return false;              // الخزنة مقفلة: نجرب لاحقًا، ولا نعرض سببًا مضللًا
+                    stopped = true;
+                    if (d.available) { paintEnabled(); show(""); return true; }
+                    paintDisabled(d.reason);
+                    return true;
+                })
+                .catch(() => false);
+        }
+        let tries = 0;
+        function pollUntilVaultOpen() {
+            if (stopped || tries >= 120) return;
+            tries += 1;
+            refreshStatus().then(done => { if (!done) setTimeout(pollUntilVaultOpen, 1500); });
+        }
+        refreshStatus().then(done => { if (!done) pollUntilVaultOpen(); });
+        const panelBtn = document.getElementById("jias-assistant-btn");
+        if (panelBtn) panelBtn.addEventListener("click", () => { if (!stopped) refreshStatus(); });
     }
     document.addEventListener("DOMContentLoaded", build);
     setTimeout(build, 1500);

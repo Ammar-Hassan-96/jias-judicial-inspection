@@ -235,7 +235,10 @@ async def judicial_assistant(request: Request):
             with closing(sqlite3.connect(DB_NAME)) as _scope_conn:
                 passages.extend(_scope_fn(_scope_conn, question, case_ref))
         except Exception as _scope_exc:
+            # فشل صامت هنا يعني جوابًا يبدو كاملًا وهو من المكتبة وحدها؛ يُقال للمستخدم صراحةً.
             _ERR_LOG.warning("assistant scope search failed: %s", type(_scope_exc).__name__)
+            notes.append("تعذر البحث في بقية الأقسام (النماذج والفحوص والمذكرات والمكاتبات والإحصاءات "
+                         "والترقيات). ما ظهر لك من المكتبة والملف المفتوح فقط.")
     passages = article_passages + passages
     # لا يُعرض المقطع نفسه مرتين (نص المادة يأتي مرة واحدة)
     seen, unique = set(), []

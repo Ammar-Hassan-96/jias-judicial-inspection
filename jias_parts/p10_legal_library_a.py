@@ -156,7 +156,7 @@ async def deposit_legal_reference(
         stream.seek(0)
         if size > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail=(
-                f"الملف ({filename}) أكبر من الحد المسموح ({MAX_UPLOAD_MB} ميجابايت). "
+                f"الملف ({filename}) أكبر من الحد المسموح ({limit_text(MAX_UPLOAD_MB)}). "
                 "يمكن رفع الحد بمتغير JIAS_MAX_UPLOAD_MB إن كان الجهاز يتحمل."))
         temp_path = os.path.join(ZIP_STAGE_DIR, "deposit-" + secrets.token_hex(8) + ".zip")
         os.makedirs(ZIP_STAGE_DIR, exist_ok=True)

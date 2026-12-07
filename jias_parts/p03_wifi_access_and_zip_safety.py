@@ -180,7 +180,7 @@ async def read_upload(f: UploadFile) -> bytes:
     size = stream.tell()
     stream.seek(0)
     if size > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail=f"الملف ({f.filename}) أكبر من الحد المسموح ({MAX_UPLOAD_MB} ميجابايت). يمكن رفع الحد بمتغير JIAS_MAX_UPLOAD_MB إن كان الجهاز يتحمل.")
+        raise HTTPException(status_code=413, detail=f"الملف ({f.filename}) أكبر من الحد المسموح ({limit_text(MAX_UPLOAD_MB)}). يمكن رفع الحد بمتغير JIAS_MAX_UPLOAD_MB إن كان الجهاز يتحمل.")
     free = _available_ram_bytes()
     if free is not None and size * 3 > free:
         raise HTTPException(status_code=413, detail=(

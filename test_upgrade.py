@@ -75,8 +75,8 @@ class ScanFlowTests(unittest.TestCase):
 
 
 class LimitTests(unittest.TestCase):
-    def test_limit_is_a_setting_and_default_is_1gb(self):
-        self.assertEqual(main.MAX_UPLOAD_MB, 1024)
+    def test_limit_is_a_setting_and_default_is_4gb(self):
+        self.assertEqual(main.MAX_UPLOAD_MB, 4096)
         self.assertGreater(main.MAX_UPLOAD_BYTES, 60 * 1024 * 1024)
         self.assertGreater(main.PDF_MAX_PAGES, 500)
 

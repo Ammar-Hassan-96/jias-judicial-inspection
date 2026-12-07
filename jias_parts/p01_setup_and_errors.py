@@ -84,6 +84,16 @@ NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "8192"))
 # الحد الفعلي الآمن تحدده ذاكرة الجهاز: يُفحص حجم الملف قبل قراءته ويُرفض إن لم تكفِ الذاكرة المتاحة.
 MAX_UPLOAD_MB = max(1, int(float(os.environ.get("JIAS_MAX_UPLOAD_MB", "4096"))))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+
+
+def limit_text(mb):
+    """الحد كما يُقال للمستخدم: «4 جيجابايت» لا «4096 ميجابايت»."""
+    mb = int(mb)
+    if mb >= 1024 and mb % 1024 == 0:
+        return f"{mb // 1024} جيجابايت"
+    if mb > 1024:
+        return f"{mb / 1024:.1f} جيجابايت"
+    return f"{mb} ميجابايت"
 MAX_INSPECTION_CHARS = int(os.environ.get("MAX_INSPECTION_CHARS", "6500"))          # max model input; user is warned of truncation
 # No cloud endpoint is permitted in this test build, even if a proxy/system variable is set.
 _ollama_url = urlparse(OLLAMA_CHAT_URL)
