@@ -92,7 +92,12 @@ def _transcribe_with_cli(exe, model_path, frames, rate, prompt=""):
         kwargs = {}
         if os.name == "nt":
             kwargs["creationflags"] = 0x08000000        # بلا نافذة سوداء تظهر وتختفي
-        proc = subprocess.run(cmd, capture_output=True, timeout=180, **kwargs)
+        # المهلة تتبع طول المقطع لا رقمًا ثابتًا: turbo على جهاز بأربعة أنوية يعمل
+        # بأبطأ من ستة أضعاف الزمن الحقيقي، ومقطع الإملاء المسموح به 60 ثانية يحتاج
+        # مئات الثواني. الرقم الثابت 180 كان يقطع أطول مقطع يسمح به البرنامج نفسه.
+        audio_seconds = len(frames) / 2.0 / float(rate or VOICE_SAMPLE_RATE)
+        budget = int(max(120, 60 + 6 * audio_seconds))
+        proc = subprocess.run(cmd, capture_output=True, timeout=budget, **kwargs)
         # whisper.cpp يكتب ملف -otxt باسم «in.wav.txt» (امتداد الملف الأصلي + txt)،
         # وكنا نبحث عن «in.txt» فلا نجده ونقرأ الخرج القياسي بدلًا منه. الخرج القياسي
         # يعمل اليوم لأن -np يترك رسائل التشخيص على stderr، لكن أي سطر يخرج على stdout
@@ -312,6 +317,12 @@ async def voice_transcribe(request: Request):
             transcript = " ".join(s.text.strip() for s in segments).strip()
     except HTTPException:
         raise
+    except subprocess.TimeoutExpired:
+        # رسالة صادقة بدل «تعذر تفريغ التسجيل»: السبب طول المقطع على هذا الجهاز،
+        # والعملية تُقتل وتُنظَّف، فلم يُكتب شيء ويستطيع أن يحاول بجملة أقصر.
+        _voice_state["error"] = "TimeoutExpired"
+        raise HTTPException(status_code=504,
+                            detail="المقطع طويل على هذا الجهاز: لم ينته التحويل في الوقت المتوقع. لم يُكتب شيء. جرّب جملة أقصر.")
     except Exception as exc:
         _voice_state["error"] = type(exc).__name__
         raise HTTPException(status_code=500, detail="تعذر تفريغ التسجيل.") from exc
