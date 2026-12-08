@@ -56,7 +56,7 @@ class DictateMode(unittest.TestCase):
         import main
         cls.main = main
         cls.client = TestClient(main.app)
-        login = cls.client.post("/api/vault/setup-or-verify", json={"password": "ThisIsOnlyATest_123"})
+        login = cls.client.post("/api/vault/setup-or-verify", json={"password": "Synthetic-Pass-2026!"})
         assert login.status_code == 200, login.text
         cls.headers = {"X-Vault-Token": login.json()["token"]}
 
