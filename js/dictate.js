@@ -345,7 +345,8 @@
     let tries = 0;
     function checkEngine(retry) {
         return fetch("/api/voice/status")
-            .then((r) => r.json().then((d) => ({ ok: r.ok, d: d || {} })).catch(() => ({ ok: r.ok, d: {} })))
+            .then((r) => r.json().then((d) => ({ ok: r.ok, status: r.status, d: d || {} }))
+                                         .catch(() => ({ ok: r.ok, status: r.status, d: {} })))
             .then((res) => {
                 if (res.status === 404) {
                     // 404 هنا ليس انقطاعًا مؤقتًا: مسار الصوت غير مسجَّل أصلًا لأن ملفًا من
@@ -512,6 +513,7 @@
 
     function boot() {
         build();
+        paintEngine();          // سطر الحالة لا يبقى فارغًا أثناء الفحص
         checkEngine(true);
     }
     document.addEventListener("DOMContentLoaded", boot);
