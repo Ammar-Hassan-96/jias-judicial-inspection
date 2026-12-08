@@ -7,8 +7,8 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-rem Same data folder rule as run.bat, so the tool finds your real vault.
-if not defined JIAS_DATA_DIR if exist "D:\" set "JIAS_DATA_DIR=D:\JIAS\vault"
+rem The tool uses the same data folder rule as the program itself (jias_paths.py),
+rem so it always finds the real vault. Nothing to set here.
 echo Close JIAS first. Your cases, drafts and library are kept. Only the password changes.
 ".venv\Scripts\python.exe" reset_vault_password.py
 pause
