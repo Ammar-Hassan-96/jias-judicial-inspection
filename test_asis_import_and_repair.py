@@ -15,7 +15,7 @@ if os.name != "nt":
     os.environ.setdefault("JIAS_KEY_STORAGE", "file")
 os.environ.setdefault("JIAS_DERIVED_OCR", "0")
 
-PASSWORD = "ThisIsOnlyATest_123"
+PASSWORD = "Synthetic-Pass-2026!"
 
 
 def _client():
