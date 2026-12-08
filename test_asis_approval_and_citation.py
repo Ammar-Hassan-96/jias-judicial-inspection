@@ -14,7 +14,7 @@ if os.name != "nt":
     os.environ.setdefault("JIAS_KEY_STORAGE", "file")
 os.environ.setdefault("JIAS_DERIVED_OCR", "0")
 
-PASSWORD = "ThisIsOnlyATest_123"
+PASSWORD = "Synthetic-Pass-2026!"
 ARTICLE_BODY = ("مقدمة لا تحتوي على المطلوب. " * 12 +
                 "المادة 17 من اللائحة رقم 8842: للعامل الحق في أجره كاملاً عن مدة الإجازة. " +
                 "تكملة. " * 12)
