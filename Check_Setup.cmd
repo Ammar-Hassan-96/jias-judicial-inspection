@@ -30,7 +30,7 @@ echo.
 
 echo [2] Runtime libraries
 if exist ".venv\Scripts\python.exe" (
-  ".venv\Scripts\python.exe" -c "import fastapi, uvicorn, fitz, docx, httpx, pytesseract, PIL, rank_bm25, sqlcipher3" >nul 2>nul
+  ".venv\Scripts\python.exe" -c "import fastapi, uvicorn, fitz, docx, httpx, pytesseract, PIL, rank_bm25, sqlcipher3, numpy, cryptography" >nul 2>nul
   if errorlevel 1 (
     echo     the environment exists but libraries are missing. Run choice 6 from the start page.
     set "MISSING=!MISSING! libraries"
