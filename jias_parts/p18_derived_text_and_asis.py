@@ -153,10 +153,9 @@ def _asis_insert_document(conn, *, folder: str, filename: str, payload: bytes,
     extra = dict(extra or {})
     extra.setdefault("import_mode", "as-is")
     # ملفه هو المرجع وعلى مسؤوليته: يدخل معتمدًا من لحظة الرفع، بلا زر اعتماد.
-    # النماذج الاسترشادية: الاعتماد التلقائي لها قرار مفتوح عند العميل (قاعدة قديمة: لا تُعتمد ولا تُستشهد بها)،
-    # فهي تدخل كما هي وتُستخرج نصوصها، وتظل غير معتمدة حتى يُحسم القرار.
-    if "نموذج استرشادي" not in str(doc_type or ""):
-        extra.setdefault("is_approved", 1)
+    # النماذج الاسترشادية كذلك تُعتمد فور وصولها بقرار صاحب البرنامج (٨ ديسمبر ٢٠٢٦)؛
+    # اعتمادها لا يجعلها نصًا قانونيًا، فهي تبقى خارج ما يُستشهد به كقانون وتظهر باسم «النماذج الاسترشادية».
+    extra.setdefault("is_approved", 1)
     extra.setdefault("is_active", 1)
     columns = ["doc_type", "sub_category", "title", "content", "folder_path", "doc_code", "search_blob"]
     values = [doc_type, sub_category or "", title, str(content or ""), folder, str(doc_code or ""),
@@ -177,6 +176,45 @@ def _asis_insert_document(conn, *, folder: str, filename: str, payload: bytes,
     _derived_queue(conn, reference_id, source_id, filename)
     return {"id": reference_id, "source_id": source_id, "duplicate_matches": matches,
             "filename": filename, "folder": folder}
+
+
+def _is_guideline_template(doc_type) -> bool:
+    """نموذج استرشادي أم مرجع قانوني: الفرق يحدد الاعتماد التلقائي وطريقة الاستشهاد."""
+    return "نموذج استرشادي" in str(doc_type or "")
+
+
+def _reference_eligibility_note(doc_type, is_active, is_approved, import_mode, experimental) -> str:
+    """حالة السجل بكلمات: ماذا يُسمح به الآن ولماذا. النموذج يُعتمد تلقائيًا ولا يُستشهد به كقانون."""
+    if experimental:
+        return "سجل تدريبي أو تجريبي؛ مستبعد من الاستخدام الآلي"
+    if not is_active:
+        return "غير نشط؛ لن يدخل في الاسترجاع"
+    if _is_guideline_template(doc_type):
+        # النموذج يُعتمد فور وصوله، ولا يُوصف أبدًا بأنه «الملف هو المرجع»: هو قالب لا نص قانوني
+        return ("معتمد تلقائيًا عند الرفع؛ يظهر في مصادر المساعد باسم «النماذج الاسترشادية» ولا يُستشهد به كقانون"
+                if is_approved else "بانتظار اعتماد النموذج")
+    if import_mode == "as-is":
+        return "مستورد كما هو؛ الملف نفسه هو المرجع"
+    if not is_approved:
+        return "بانتظار مراجعة واعتماد بشري"
+    return "اعتماد بشري مسجل؛ يلزم التحقق من المصدر والسريان"
+
+
+def _reference_deposit_message(saved_count: int, templates: int) -> str:
+    """رسالة إيداع المرجع أو النموذج: تقول حالته بعد الرفع بالضبط، لا ما يُفترض أن يحدث.
+
+    النموذج الاسترشادي يُعتمد فور وصوله (قرار صاحب البرنامج، ٨ ديسمبر ٢٠٢٦)، ويظهر في مصادر
+    المساعد باسم «النماذج الاسترشادية»، ولا يُستشهد به كنص قانوني.
+    """
+    if templates and templates == saved_count:
+        return (f"تم استيراد {saved_count} نموذج استرشادي كما هي، بلا تعديل في أي ملف. "
+                "الاستيراد معتمد فور وصوله، والمساعد يقدر يشتغل عليه الآن ويسمّيه في مصادره «النماذج الاسترشادية». "
+                "النموذج لا يُستشهد به كنص قانوني؛ الاستشهاد بالقانون من المكتبة وحدها.")
+    if templates:
+        return (f"تم استيراد {saved_count} سجلًا: منها {templates} نموذج استرشادي معتمد فور وصوله، "
+                f"و{saved_count - templates} مرجع في قائمة المراجعة البشرية. "
+                "النماذج تظهر في مصادر المساعد باسم «النماذج الاسترشادية»، ولا تُستشهد كنص قانوني.")
+    return f"تم إيداع {saved_count} مرجع/نموذج في قائمة المراجعة البشرية. لم يُعتمد تلقائيًا."
 
 
 _DERIVED_REQUEUE_LOCK = threading.Lock()
@@ -321,8 +359,8 @@ def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> N
                     (reference_id,))
             elif status == "ready" and previous in _DERIVED_FAILED_STATES:
                 conn.execute(
-                    "UPDATE reference_docs SET is_approved=1 WHERE id=? AND COALESCE(import_mode,'')='as-is' "
-                    "AND doc_type NOT LIKE '%نموذج استرشادي%'", (reference_id,))
+                    "UPDATE reference_docs SET is_approved=1 WHERE id=? AND COALESCE(import_mode,'')='as-is'",
+                    (reference_id,))
         conn.commit()
     finally:
         conn.close()
