@@ -283,11 +283,18 @@
                             <div class="pdf-image-tools">
                                 <button type="button" id="pdf-review-zoom-in" disabled>تكبير</button>
                                 <button type="button" id="pdf-review-zoom-out" disabled>تصغير</button>
-                                <button type="button" id="pdf-review-rotate" disabled>تدوير 90°</button>
-                                <button type="button" id="pdf-review-crop-toggle" disabled>تحديد قص</button>
-                                <button type="button" id="pdf-review-crop-reset" disabled>إلغاء القص</button>
-                                <button type="button" id="pdf-review-reset" disabled>إعادة ضبط الصورة</button>
+                                <button type="button" id="pdf-review-rotate" title="تدوير للعرض فقط: لا يغيّر قراءة الصفحة" disabled>تدوير 90°</button>
+                                <button type="button" id="pdf-review-crop-toggle" title="تحديد قصّ للعرض فقط: لا يغيّر قراءة الصفحة" disabled>تحديد قص</button>
+                                <button type="button" id="pdf-review-crop-reset" title="إلغاء القصّ من العرض" disabled>إلغاء القص</button>
+                                <button type="button" id="pdf-review-reset" title="إعادة ضبط العرض" disabled>إعادة ضبط الصورة</button>
                             </div>
+                            <div class="pdf-review-bulk-row">
+                                <button type="button" id="pdf-review-ocr-all" disabled>قراءة المستند كله من الصور</button>
+                                <span id="pdf-review-ocr-all-estimate" class="memo-image-hint">لا صفحات مقطّعة</span>
+                                <button type="button" id="pdf-review-ocr-all-stop" disabled>إيقاف القراءة</button>
+                            </div>
+                            <p class="memo-image-hint" id="pdf-review-view-note">أدوات القص والتدوير والتباين وإزالة الميل للعرض فقط: تُغيّر ما تراه على الشاشة، والقراءة تأتي من ملف الصفحة نفسه فلا تتأثر بها. الخانات المعلَّمة هي التي رآها القارئ في الصفحة نفسها.</p>
+                            <p class="memo-image-hint" id="pdf-review-handwriting-note">القراءة من صورة الصفحة تغطي النص المطبوع وحده: ما كُتب بخط اليد لا يُقرأ آليًا ولا يظهر في النص، ويحتاج مراجعة بشرية على الصورة.</p>
                             <label class="pdf-review-slider">تحسين التباين <input id="pdf-review-contrast" type="range" min="70" max="190" value="100" disabled><output id="pdf-review-contrast-value">100%</output></label>
                             <label class="pdf-review-slider">إزالة الميل <input id="pdf-review-deskew" type="range" min="-7" max="7" step="0.5" value="0" disabled><output id="pdf-review-deskew-value">0°</output></label>
                             <div id="pdf-image-viewport" class="pdf-image-viewport" aria-label="معاينة صورة الصفحة">
@@ -1621,4 +1628,4 @@
     <script src="js/parts/s09_templates_library.js"></script>
     <script src="js/parts/s10_orphans.js"></script>
 </body>
-</html>
+                                    </html>
