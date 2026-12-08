@@ -40,7 +40,12 @@ _voice_state = {"model": None, "name": "", "last_used": 0.0, "loads": 0, "last_s
 
 
 def voice_engine_dir():
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), VOICE_ENGINE_DIR)
+    """مجلد المحرك: حيث يوجد فعلًا، داخل الحزمة أو بجوار JIAS.exe في النسخة المبنية."""
+    for base in jias_paths.resource_dirs():
+        folder = os.path.join(base, VOICE_ENGINE_DIR)
+        if os.path.isdir(folder):
+            return folder
+    return os.path.join(jias_paths.resource_dirs()[0], VOICE_ENGINE_DIR)
 
 
 def voice_cli():
@@ -136,7 +141,11 @@ def looks_like_echo_or_noise(text: str) -> bool:
 
 
 def voice_model_dir():
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice_models")
+    for base in jias_paths.resource_dirs():
+        folder = os.path.join(base, "voice_models")
+        if os.path.isdir(folder):
+            return folder
+    return os.path.join(jias_paths.resource_dirs()[0], "voice_models")
 
 
 def voice_model_path():
