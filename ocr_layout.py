@@ -245,6 +245,28 @@ def table_grid(gray):
     return xs, ys
 
 
+def grid_explains_page(boxes, xs, ys, min_cover=0.5):
+    """هل هذه الشبكة جدولٌ فعلًا، أم إطار زخرفي يشبه الجدول؟
+
+    حدود الصفحة والزخارف تُنتج خطوطًا طويلة متقاطعة، فيقرأها كاشف الجدول شبكةً، ثم
+    يُبنى منها «جدول» لا علاقة له بالصفحة: خانتان أو ثلاث بخانتين من الحروف، وبقية
+    كلمات الصفحة خارجها. الطاولة الحقيقية تُفسّر الصفحة: ثلاث دور فأكثر، وقلب كلماتها
+    داخل الشبكة. الشبكة التي لا تُفسّر الصفحة تُرفض، فتُقرأ الصفحة نصًا كما هي.
+    """
+    if not boxes or not xs or not ys:
+        return False
+    if len(ys) < 4 or len(xs) < 3:
+        return False
+    x0, x1, y0, y1 = xs[0], xs[-1], ys[0], ys[-1]
+    inside = 0
+    for box in boxes:
+        cx = (box["x0"] + box["x1"]) / 2.0
+        cy = (box["y0"] + box["y1"]) / 2.0
+        if x0 <= cx <= x1 and y0 <= cy <= y1:
+            inside += 1
+    return inside >= min_cover * len(boxes)
+
+
 def gutter_split(gray, min_frac=0.06):
     """Wide vertical whitespace bands that separate columns."""
     small, scale = _downscale(to_gray(gray))
@@ -435,6 +457,8 @@ def build_blocks(gray, boxes, refine=None, cell_reader=None):
     page's own text layer at the same place without moving it to another cell."""
     xs, ys = table_grid(gray)
     blocks = []
+    if xs and not grid_explains_page(boxes, xs, ys):
+        xs, ys = None, None          # إطار أو زخرفة: الصفحة نص، لا طاولة
     if xs:
         rows = table_from_boxes(boxes, xs, ys)
         # صف بلا كلمة واحدة ليس صفًا في الطاولة: بقاؤه يزيح كل رقم عن موضوعه، فيُقرأ
