@@ -23,7 +23,7 @@ if exist "offline_wheels" (
 if errorlevel 1 goto error
 ".venv\Scripts\python.exe" -m pip check
 if errorlevel 1 goto error
-".venv\Scripts\python.exe" -c "import fastapi,uvicorn,fitz,docx,httpx,pytesseract,PIL,rank_bm25,sqlcipher3,numpy;print('Offline dependencies and SQLCipher: OK')"
+".venv\Scripts\python.exe" -c "import fastapi,uvicorn,fitz,docx,httpx,pytesseract,PIL,rank_bm25,sqlcipher3,numpy,cryptography;print('Offline dependencies and SQLCipher: OK')"
 if errorlevel 1 goto error
 ".venv\Scripts\python.exe" check_device.py
 echo Offline installation completed. Start the system with run.bat.
