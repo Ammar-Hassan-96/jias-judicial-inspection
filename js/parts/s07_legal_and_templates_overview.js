@@ -113,10 +113,13 @@ if (uploadGuidelineBtn && guidelineFileInput) {
 function referenceReviewButton(ref) {
     const id = Number(ref.id);
     const asIs = ref.import_mode === "as-is";
+    // قائمة النماذج ترجع «category» بدل «doc_type»، ففحص النوع وحده لا يكفي لتمييز النموذج
+    const isTemplate = isTemplateDoc(ref) || ref.category !== undefined;
     const derivedFailed = ["failed", "no_text", "unsupported", "no_file"].includes(String(ref.derived_status || ""));
     let status;
     if (ref.experimental) status = "مستبعد كتدريبي/تجريبي";
-    else if (ref.approved) status = asIs ? "معتمد تلقائيًا عند الرفع — الملف هو المرجع" : "اعتماد بشري مسجل";
+    else if (ref.approved) status = asIs ? "معتمد تلقائيًا عند الرفع — الملف هو المرجع"
+        : (isTemplate ? "معتمد تلقائيًا عند الرفع — يظهر باسم «النماذج الاسترشادية» ولا يُستشهد به كقانون" : "اعتماد بشري مسجل");
     else if (derivedFailed) status = "لم يُستخرج نص من الملف — غير معتمد وغير قابل للاستشهاد";
     else if (asIs) status = "مستورد كما هو — بانتظار استخراج النص";
     else status = "بانتظار مراجعة الأصل";
@@ -138,7 +141,7 @@ function updateReviewSummary(elementId, items, visibleCount) {
     if (!box) return;
     const counts = { pending: 0, approved: 0, experimental: 0, inactive: 0 };
     items.forEach(item => { counts[referenceReviewState(item)] += 1; });
-    box.textContent = `المعروض ${visibleCount} من ${items.length}؛ بانتظار مراجعة الأصل: ${counts.pending}؛ اعتماد بشري مسجل: ${counts.approved}؛ مستبعد كتدريبي/تجريبي: ${counts.experimental}؛ غير نشط: ${counts.inactive}.`;
+    box.textContent = `المعروض ${visibleCount} من ${items.length}؛ بانتظار مراجعة الأصل: ${counts.pending}؛ معتمد: ${counts.approved}؛ مستبعد كتدريبي/تجريبي: ${counts.experimental}؛ غير نشط: ${counts.inactive}.`;
 }
 
 window.reviewReference = async function(id) {
@@ -440,4 +443,3 @@ if (clearMonthYearBtn) {
 
 // تحميل المراجع تلقائياً عند فتح المنظومة
 loadAllReferences();
-
