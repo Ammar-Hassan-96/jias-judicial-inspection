@@ -420,6 +420,9 @@ def _ocr_image_with_confidence(img_bytes: bytes, layer=None, page_width_pt=None)
     return (structured_text or "\n".join(lines)), metrics
 
 _INK_INSIDE_WORDS_MIN = 0.05
+# أقل من هذا العدد من الكلمات: صفحة قصيرة، تُقاس بعدد الكلمات الواثقة لا بنسبتها.
+_SHORT_PAGE_WORDS = 30
+_SHORT_PAGE_CONFIDENT_MIN = 3
 
 def _page_text_maybe_incomplete(metrics: dict) -> bool:
     """صفحة فيها حبر ظاهر لم تقع عليه الكلمات المقروءة: النص ناقص ولو بدا نصًا.
@@ -445,9 +448,20 @@ def _ocr_confidence_acceptable(metrics: dict) -> bool:
     as unread even when the recognized words are confident. Font size does not
     distort this measure. Better an extra manual review than a silently partial page.
     """
-    if not (float(metrics.get("mean_confidence", 0) or 0) >= 75.0 and
-            float(metrics.get("confident_word_ratio", 0) or 0) >= 0.8 and
-            int(metrics.get("word_count", 0) or 0) > 0):
+    confidence = float(metrics.get("mean_confidence", 0) or 0)
+    ratio = float(metrics.get("confident_word_ratio", 0) or 0)
+    words = int(metrics.get("word_count", 0) or 0)
+    if not (confidence >= 75.0 and words > 0):
+        return False
+    if words < _SHORT_PAGE_WORDS:
+        # صفحة قصيرة (صفحة باب، أو صفحة أخيرة بخاتم): كلمة واحدة مردودة تُسقط النسبة
+        # تحت 0.8 فتُعلَّم الصفحة غير مقروءة وهي مقروءة. تُقاس بعدد الكلمات الواثقة
+        # المطلق بدل النسبة، فلا تمرّ قراءة قصيرة رديئة: صفحة 137 فيها 11 كلمة
+        # واثقة من 14، وصفحة 161 أربع كلمات واثقة، وقراءات التوقيع القصيرة في المسح
+        # (1 و5 و7 كلمات) ثقتها 53.0 و72.2 و54.3 فتبقى مردودة بشرط الثقة.
+        if int(round(ratio * words)) < _SHORT_PAGE_CONFIDENT_MIN:
+            return False
+    elif ratio < 0.8:
         return False
     dark_ratio = float(metrics.get("dark_ratio", 0) or 0)
     # خطوط الجدول حبر لا يغطيه صندوق كلمة، فصفحة جدول سليمة تفشل هذا الشرط دائمًا.
