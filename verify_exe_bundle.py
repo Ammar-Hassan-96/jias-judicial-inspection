@@ -1,11 +1,21 @@
-"""يطبع ما سيدخل فعلياً داخل JIAS.exe عند البناء من هذا المجلد، ويتحقق من اكتماله.
+# -*- coding: utf-8 -*-
+"""يطبع ما سيدخل فعلياً داخل نسخة JIAS عند البناء من هذا المجلد، ويفشل إن نقص شيء لازم.
 
 يُنفّذ jias.spec نفسه (بمكوّنات PyInstaller وهمية) فيحصل على قائمة datas وhiddenimports
-الحقيقية، ثم يفحص أن كل ملفات jias_parts وjs وfonts وreference_seed موجودة في القائمة.
-لا يحتاج PyInstaller ولا ويندوز: يعمل هنا وفي جهاز العميل.
+الحقيقية، ثم يفحص:
+  - ملفات jias_parts وjs وfonts وreference_seed والواجهة والأيقونة؛
+  - offline_ocr/ara.traineddata (بدونها لا قراءة عربية على جهاز لا يملك Tesseract عربيًا)؛
+  - numpy: كان في excludes مع أن ocr_layout.py وtable_digits.py يستوردانه، فيسقط
+    بناء الجداول وقارئ الأرقام بلا رسالة. الفحص هنا يمنع عودته؛
+  - cryptography: شهادة HTTPS للهاتف بلا openssl على الجهاز؛
+  - محتوى Tesseract-OCR وملفات التجهيز التي تعمل بنقرة مزدوجة بجوار JIAS.exe.
 
-    python verify_exe_bundle.py            # قائمة مختصرة + فحص
-    python verify_exe_bundle.py --all      # كل الملفات
+سبب وجود الفحص: النسخة السابقة كانت تُبنى وتُسلَّم وهي ناقصة هذه الأشياء، والفحص القديم
+كان يمرّ لأن قائمته لا تعرفها.
+
+    python verify_exe_bundle.py             # فحص عادي (Tesseract إن وُجد)
+    python verify_exe_bundle.py --release    # للنسخة التي تُسلَّم: Tesseract لازم
+    python verify_exe_bundle.py --all        # كل الملفات
 """
 import os
 import sys
@@ -14,36 +24,56 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 
+# ملفات لا بد أن تكون داخل النسخة: نقص أي واحد منها يجعل وظيفة كاملة لا تعمل عند العميل.
+REQUIRED_FILES = (
+    "index.html", "style.css", "sw.js", "manifest.webmanifest",
+    "icon-192.png", "icon-512.png", "icon.ico",
+    "digit_templates.json", "table_digit_templates.json",
+    "offline_ocr/ara.traineddata",
+    "Setup_OCR_Arabic.cmd", "Run_WiFi.cmd",
+)
+
+# ما يجب أن يُستورد فعلًا داخل النسخة (لا يراها التحليل الآلي لأن الأجزاء تُنفَّذ لا تُستورد).
+REQUIRED_HIDDEN = ("numpy", "cryptography", "sqlcipher3.dbapi2", "fitz", "pymupdf", "pytesseract")
+
+# ما لا يجوز استثناؤه.
+FORBIDDEN_EXCLUDES = ("numpy",)
+
 
 def load_spec():
-    """ينفّذ jias.spec بمكوّنات وهمية ويعيد (datas, hiddenimports, excluded)."""
-    captured = {}
+    """ينفّذ jias.spec بمكوّنات وهمية ويعيد (datas, hiddenimports, excludes, exe_kwargs)."""
+    captured = {"excludes": []}
+    exe_kwargs = {}
 
     class _Collector:
         def __init__(self, *a, **k):
-            captured['analysis'] = k
+            captured.update(k)
         pure = scripts = binaries = datas = []
 
-    fake = types.ModuleType('PyInstaller')
-    utils = types.ModuleType('PyInstaller.utils')
-    hooks = types.ModuleType('PyInstaller.utils.hooks')
+    def _exe(*a, **k):
+        exe_kwargs.update(k)
+
+    fake = types.ModuleType("PyInstaller")
+    utils = types.ModuleType("PyInstaller.utils")
+    hooks = types.ModuleType("PyInstaller.utils.hooks")
     hooks.collect_submodules = lambda name: []
-    sys.modules.update({'PyInstaller': fake, 'PyInstaller.utils': utils,
-                        'PyInstaller.utils.hooks': hooks})
+    sys.modules.update({"PyInstaller": fake, "PyInstaller.utils": utils,
+                        "PyInstaller.utils.hooks": hooks})
     fake.Analysis = _Collector
     fake.PYZ = lambda *a, **k: None
-    fake.EXE = lambda *a, **k: None
-    ns = {'__name__': 'jias_spec', '__file__': str(ROOT / 'jias.spec'),
-          'Analysis': _Collector, 'PYZ': lambda *a, **k: None, 'EXE': lambda *a, **k: None}
+    fake.EXE = _exe
+    fake.COLLECT = lambda *a, **k: None
+    spec_path = ROOT / "jias.spec"
+    ns = {"__name__": "jias_spec", "__file__": str(spec_path), "SPEC": str(spec_path),
+          "Analysis": _Collector, "PYZ": lambda *a, **k: None, "EXE": _exe,
+          "COLLECT": lambda *a, **k: None}
     cwd = os.getcwd()
     os.chdir(ROOT)
     try:
-        exec(compile((ROOT / 'jias.spec').read_text(encoding='utf-8'), 'jias.spec', 'exec'), ns)
+        exec(compile(spec_path.read_text(encoding="utf-8"), "jias.spec", "exec"), ns)
     finally:
         os.chdir(cwd)
-    datas = ns['datas']
-    hidden = list(ns['hiddenimports'])
-    return datas, hidden, captured['analysis'].get('excludes', [])
+    return ns["datas"], list(ns["hiddenimports"]), captured.get("excludes", []), exe_kwargs
 
 
 def bundled_files(datas):
@@ -53,52 +83,99 @@ def bundled_files(datas):
         src = str(src)
         if os.path.isdir(src):
             for base, _dirs, names in os.walk(src):
-                for n in names:
-                    full = os.path.join(base, n)
-                    rel = os.path.relpath(full, os.path.dirname(src))
-                    files.append(rel.replace(os.sep, '/'))
+                for name in names:
+                    full = os.path.join(base, name)
+                    files.append(os.path.relpath(full, os.path.dirname(src)).replace(os.sep, "/"))
         elif os.path.isfile(src):
             files.append(os.path.basename(src))
     return sorted(files)
 
 
+def _frontend_files():
+    names = []
+    for folder in ("js", "js/parts"):
+        names += ["%s/%s" % (folder, p.name) for p in sorted((ROOT / folder).glob("*"))
+                  if p.suffix.lower() in (".js", ".css")]
+    return names
+
+
 def main() -> int:
-    datas, hidden, excludes = load_spec()
+    release = "--release" in sys.argv
+    show_all = "--all" in sys.argv
+    datas, hidden, excludes, exe_kwargs = load_spec()
     files = bundled_files(datas)
-    show_all = '--all' in sys.argv
-
-    parts = sorted(p.name for p in (ROOT / 'jias_parts').glob('*.py'))
-    js = sorted(str(p.relative_to(ROOT)).replace(os.sep, '/')
-                for p in list((ROOT / 'js').glob('*.js')) + list((ROOT / 'js' / 'parts').glob('*.js')))
-    required = (['jias_parts/' + p for p in parts] + js + ['index.html', 'style.css', 'sw.js', 'manifest.webmanifest',
-                              'icon-192.png', 'icon-512.png'])
     present = set(files)
-    missing = [r for r in required if r not in present]
 
-    print('مجلد المصدر: %s' % ROOT)
-    print('ملفات ستدخل داخل الملف الواحد: %d' % len(files))
-    print('  jias_parts : %d ملف' % sum(1 for f in files if f.startswith('jias_parts/')))
-    print('  js         : %d ملف' % sum(1 for f in files if f.startswith('js/')))
-    print('  fonts      : %d ملف' % sum(1 for f in files if f.startswith('fonts/')))
-    print('  reference_seed: %d ملف' % sum(1 for f in files if f.startswith('reference_seed/')))
-    print('وحدات بايثون مضمّنة (hiddenimports): %d' % len(hidden))
-    print('  منها من جذر المشروع: %s' % ', '.join(sorted(
-        m for m in hidden if (ROOT / (m + '.py')).exists())))
-    print('مستثنى: %s' % ', '.join(excludes))
+    parts = sorted(p.name for p in (ROOT / "jias_parts").glob("*.py"))
+    required = (["jias_parts/" + name for name in parts] + _frontend_files()
+                + list(REQUIRED_FILES))
+    missing = [name for name in required if name not in present]
+    missing_hidden = [name for name in REQUIRED_HIDDEN if name not in hidden]
+    bad_excludes = [name for name in FORBIDDEN_EXCLUDES if name in excludes]
+
+    print("مجلد المصدر: %s" % ROOT)
+    print("ملفات ستدخل داخل النسخة: %d" % len(files))
+    print("  jias_parts     : %d ملف" % sum(1 for f in files if f.startswith("jias_parts/")))
+    print("  js             : %d ملف" % sum(1 for f in files if f.startswith("js/")))
+    print("  fonts          : %d ملف" % sum(1 for f in files if f.startswith("fonts/")))
+    print("  reference_seed : %d ملف" % sum(1 for f in files if f.startswith("reference_seed/")))
+    print("  offline_ocr    : %s" % ("موجود" if "offline_ocr/ara.traineddata" in present else "ناقص"))
+    print("  Tesseract-OCR  : %s" % ("موجود داخل النسخة" if any(
+        f.startswith("Tesseract-OCR/") for f in files) else "غير موجود في مجلد البناء"))
+    print("وحدات بايثون مضمّنة (hiddenimports): %d" % len(hidden))
+    print("  منها من جذر المشروع: %s" % ", ".join(sorted(
+        name for name in hidden if (ROOT / (name + ".py")).exists())))
+    print("مستثنى: %s" % ", ".join(excludes))
+    print("مجلد التشغيل: %s" % ("بجوار JIAS.exe (contents_directory=\".\")"
+                                 if str(exe_kwargs.get("contents_directory", "")) == "."
+                                 else "مجلد فرعي: %s" % exe_kwargs.get("contents_directory", "_internal")))
+    print("الأيقونة: %s" % ("مضبوطة على icon.ico" if exe_kwargs.get("icon") else "غير مضبوطة"))
     print()
-    for key in ('jias_parts/p16_library_index.py', 'jias_parts/p17_zip_staging.py',
-                'js/parts/s06_search_and_saved_work.js', 'js/parts/s02_inspections_analysis.js'):
-        print('  %-45s %s' % (key, 'موجود' if key in present else 'ناقص'))
+
+    for name in ("jias_parts/p23_voice.py", "js/parts/s02_inspections_analysis.js",
+                 "offline_ocr/ara.traineddata", "icon.ico", "Setup_OCR_Arabic.cmd"):
+        print("  %-42s %s" % (name, "موجود" if name in present else "ناقص"))
+    print()
+
     if show_all:
-        print('\nكل الملفات:')
-        for f in files:
-            print('  ' + f)
+        print("كل الملفات:")
+        for name in files:
+            print("  " + name)
+        print()
+
+    problems = []
     if missing:
-        print('\nناقص: %s' % ', '.join(missing))
+        problems.append("ملفات ناقصة من قائمة البناء: %s" % ", ".join(missing))
+    if missing_hidden:
+        problems.append("وحدات لا تُضمَّن: %s" % ", ".join(missing_hidden))
+    if bad_excludes:
+        problems.append("وحدات مستثناة وهي مطلوبة: %s" % ", ".join(bad_excludes))
+    if str(exe_kwargs.get("contents_directory", "")) != ".":
+        problems.append("contents_directory ليست \".\": voice_engine وollama وTesseract-OCR "
+                        "لن يجدها البرنامج بجوار JIAS.exe")
+    if not exe_kwargs.get("icon"):
+        problems.append("الأيقونة غير مضبوطة في EXE، فستظهر أيقونة PyInstaller الافتراضية")
+    if not any(f.startswith("Tesseract-OCR/") for f in files):
+        message = ("Tesseract-OCR غير موجود في مجلد البناء: النسخة تصل بلا قراءة للصفحات "
+                   "الممسوحة على جهاز بلا إنترنت. شغّل Setup_OCR_Arabic.cmd مرة واحدة قبل البناء.")
+        if release:
+            problems.append(message)
+        else:
+            print("[تنبيه] " + message)
+    print("يُنسخ بجوار JIAS.exe بعد البناء (ليس داخل الحزمة): voice_engine (نموذج الصوت)، "
+          "offline_ai (المحرك المحلي). build_exe.bat ينسخهما إن كانا في المجلد.")
+
+    if problems:
+        print()
+        for problem in problems:
+            print("[خطأ] " + problem)
+        print()
+        print("البناء لن يكون كاملًا. أوقف التسليم وأصلح ما سبق.")
         return 1
-    print('\nكل ملفات المشروع المطلوبة موجودة في قائمة البناء.')
+    print()
+    print("كل ملفات البرنامج المطلوبة داخل قائمة البناء، ولا شيء لازم مستثنى.")
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())
