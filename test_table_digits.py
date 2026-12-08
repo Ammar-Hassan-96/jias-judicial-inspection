@@ -68,7 +68,10 @@ class RefineTableTest(unittest.TestCase):
             out = td.refine_table(self.gray, [["", "12"]], self.xs, self.ys)
         finally:
             td.read_cell = original
-        self.assertIn(td.MARK, out[0][1], "الرقم غير المحسوم يُعلَّم")
+        # العلامة صارت موضعًا في marked لا محرفًا في النص: النص يُخزَّن ويُصدَّر،
+        # والموضع هو ما يقرأه عدّاد المراجعة ويرسمه العرض
+        self.assertIn((0, 1), out.marked, "الرقم غير المحسوم يُعلَّم بموضعه")
+        self.assertNotIn(td.MARK, out[0][1], "لا علامة في نص الخلية")
         self.assertNotEqual(out[0][1].strip(), "9", "لا يُكتب رقم لم يُحسم")
 
     def test_a_confident_reading_replaces_the_cell(self):
