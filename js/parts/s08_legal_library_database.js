@@ -468,14 +468,35 @@ async function renderViewerDocument() {
             frame.style.cssText = "width:100%;height:100%;border:0;background:#fff";
             frame.setAttribute("sandbox", "allow-same-origin");
             frame.srcdoc = data.html || "";
-            // لو الإطار طلع فاضي لأي سبب، نقولها بالكلام بدل صفحة بيضاء صامتة
-            frame.addEventListener("load", () => {
-                try {
-                    const shown = String(frame.contentDocument?.body?.innerText || "").trim();
-                    if (!shown) {
-                        body.innerHTML = `<p style="color:#a33">تعذر عرض المستند داخل البرنامج: الملف لا يحتوي نصًا مرئيًا. استخدم تاب «النص المستخرج»، أو ارفع نسخة PDF لنفس المستند.</p>`;
+            // مستند Word قد يكون صورًا فقط (صفحات ممسوحة داخل الملف): الصور معروضة فعلًا،
+            // فلا يجوز أن نستبدلها برسالة «لا نص». الرسالة للحالة التي لا نص فيها ولا صورة.
+            const judgeFrame = (retry) => {
+                let doc;
+                try { doc = frame.contentDocument; } catch (e) { return; }   // لا نعطّل العرض لو تعذر الفحص
+                const inner = doc && doc.body;
+                if (!inner) return;
+                if (String(inner.innerText || "").trim()) {
+                    document.getElementById("jias-doc-image-note")?.remove();
+                    return;
+                }
+                if (inner.querySelector("img,table,svg,video,canvas")) {
+                    if (!document.getElementById("jias-doc-image-note")) {
+                        const note = document.createElement("p");
+                        note.id = "jias-doc-image-note";
+                        note.style.cssText = "color:#8a6d1a;background:#fff8e1;padding:8px 12px;border-radius:6px;margin:0 0 8px";
+                        note.textContent = "هذا المستند صور فقط؛ النص في تاب «النص المستخرج» بعد انتهاء القراءة الآلية.";
+                        body.insertBefore(note, frame);
                     }
-                } catch (e) { /* لا نعطّل العرض لو تعذر الفحص */ }
+                    return;
+                }
+                // لا نص ولا صورة: نعطي الإطار مهلة رسم واحدة قبل الحكم، فلا نتهم تحميلًا بطيئًا
+                if (retry) { setTimeout(() => judgeFrame(false), 250); return; }
+                body.innerHTML = `<p style="color:#a33">هذا المستند لا يحتوي نصًا ولا صورًا قابلة للعرض. افتح تاب «النص المستخرج» أو الملف الأصلي.</p>`;
+            };
+            frame.addEventListener("load", () => {
+                // إطار srcdoc يُطلق تحميلًا لصفحته الفارغة أولًا؛ لا نحكم على تلك اللحظة
+                try { if (frame.contentDocument?.URL === "about:blank") return; } catch (e) { return; }
+                requestAnimationFrame(() => judgeFrame(true));
             });
             body.appendChild(frame);
         } catch (error) {
