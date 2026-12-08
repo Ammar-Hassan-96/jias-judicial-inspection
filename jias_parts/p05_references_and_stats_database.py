@@ -95,10 +95,12 @@ async def upload_reference_batch(
     try:
         cursor = conn.cursor()
         for pending in pending_rows:
+            # النماذج الاسترشادية تُعتمد فور وصولها مثل إيداع المكتبة (قرار صاحب البرنامج، ٨ ديسمبر ٢٠٢٦)
+            approved = 1 if _is_guideline_template(pending["doc_type"]) else 0
             cursor.execute(
-                "INSERT INTO reference_docs (doc_type, sub_category, title, content) VALUES (?, ?, ?, ?)",
-                (pending["doc_type"], pending["sub_category"], pending["title"], pending["content"]),
-            )
+                "INSERT INTO reference_docs (doc_type, sub_category, title, content, is_approved) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (pending["doc_type"], pending["sub_category"], pending["title"], pending["content"], approved))
             _insert_reference_sources(conn, cursor.lastrowid, pending["sources"])
         conn.commit()
     except Exception:
@@ -106,7 +108,8 @@ async def upload_reference_batch(
         raise
     finally:
         conn.close()
-    message = f"تم إيداع {saved_count} مرجع/نموذج في قائمة المراجعة البشرية. لم يُعتمد تلقائيًا."
+    templates = sum(1 for pending in pending_rows if _is_guideline_template(pending["doc_type"]))
+    message = _reference_deposit_message(saved_count, templates)
     if failures:
         message += f" تعذر إيداع {len(failures)} ملف؛ راجع تفاصيل الملفات الفاشلة."
     return {"status": "success", "message": message, "saved_count": saved_count,
@@ -158,12 +161,8 @@ def list_references():
                 "eligible_for_analysis": bool(r[6]) and bool(r[7]) and 'نموذج استرشادي' not in (r[1] or '') and not ie._experimental_reference(r[3], r[8]),
                 "eligible_for_generation": bool(r[6]) and bool(r[7]) and 'نموذج استرشادي' in (r[1] or '') and not ie._experimental_reference(r[3], r[8]),
                 "experimental": ie._experimental_reference(r[3], r[8]),
-                "eligibility_note": ("مستورد كما هو؛ الملف نفسه هو المرجع" if (r[12] or "") == "as-is" else
-                                     "سجل تدريبي أو تجريبي؛ مستبعد من الاستخدام الآلي"
-                                     if ie._experimental_reference(r[3], r[8]) else
-                                     "غير نشط؛ لن يدخل في الاسترجاع" if not r[6] else
-                                     "بانتظار مراجعة واعتماد بشري" if not r[7] else
-                                     "اعتماد بشري مسجل؛ يلزم التحقق من المصدر والسريان")
+                "eligibility_note": _reference_eligibility_note(
+                    r[1], r[6], r[7], r[12], ie._experimental_reference(r[3], r[8]))
             } for r in rows
         ]
     }
