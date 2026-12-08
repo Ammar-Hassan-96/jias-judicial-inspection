@@ -442,7 +442,7 @@ async function renderViewerDocument() {
         }
         return;
     }
-    if (kind === "word") {
+    if (kind === "word" || kind === "sheet" || kind === "slides" || kind === "text") {
         body.innerHTML = `<p style="color:#556">جارٍ تجهيز عرض المستند…</p>`;
         try {
             const res = await fetch(`/api/references/${viewerState.id}/document/html`);
