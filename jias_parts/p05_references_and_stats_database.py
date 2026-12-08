@@ -133,13 +133,14 @@ def list_references():
         derived = {}
         derived_status = {}
         derived_unknown = True
-    conn.close()
     requeue_failed = False
     try:
-        _requeue_missing_derived()      # أي سجل بلا نص جاهز يدخل الطابور بمجرد فتح المكتبة
+        _requeue_missing_derived(conn)      # أي سجل بلا نص جاهز يدخل الطابور بمجرد فتح المكتبة
     except Exception as exc:   # فشل الإدخال يعني سجلاً بلا نص لا يلتقطه أحد
         requeue_failed = True
         print(f"[derived] تعذّر إعادة إدراج السجلات الناقصة في طابور القراءة: {exc}", file=sys.stderr)
+    finally:
+        conn.close()
     return {
         "derived_unknown": derived_unknown, "requeue_failed": requeue_failed,
         "references": [
