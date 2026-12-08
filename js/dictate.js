@@ -287,18 +287,44 @@
         setStatus("لم أجد الخانة بعد التفريغ، فلم أكتب شيئًا.");
     }
 
+    function currentTarget() {
+        const active = document.activeElement;
+        if (qualifies(active) && isVisible(active)) return active;
+        if (caret && caret.el && caret.el.isConnected && isVisible(caret.el)) return caret.el;
+        return null;
+    }
+
     function paintEngine() {
         if (!ui) return;
-        if (engine.ok) {
-            ui.mic.disabled = false;
-            ui.mic.className = "jd-primary";
-            if (!recording) setStatus("اضغط «إملاء صوتي» (أو Ctrl+Shift+D) واتكلم، والنص ينزل عند المؤشر.");
+        if (recording) return;
+        if (!engine.checked) {
+            ui.mic.disabled = true;
+            ui.mic.className = "jd-quiet";
+            setStatus("جارٍ التحقق من محرك الصوت…");
             return;
         }
-        ui.mic.disabled = true;
-        ui.mic.className = "jd-quiet";
-        setStatus((engine.reason || "محرك التعرف على الصوت غير متاح على هذا الجهاز.") +
-            "\nثبّته مرة واحدة: Setup_Voice_Arabic.cmd");
+        if (!engine.ok) {
+            ui.mic.disabled = true;
+            ui.mic.className = "jd-quiet";
+            setStatus((engine.reason || "محرك التعرف على الصوت غير متاح على هذا الجهاز.") +
+                "\nثبّته مرة واحدة: Setup_Voice_Arabic.cmd");
+            return;
+        }
+        const t = currentTarget();
+        if (!t) {
+            // لا نُعطّل الزر هنا: التركيز قد لا يصل إلينا كحدث في بعض الحالات،
+            // والزر المعطّل بلا سبب مفهوم أسوأ من زر يشرح عند الضغط. الضغط نفسه يعيد حساب الهدف.
+            ui.mic.disabled = false;
+            ui.mic.className = "jd-quiet";
+            const active = document.activeElement;
+            const reason = (active && active !== document.body && active.tagName !== "HTML")
+                ? whyNot(active) : "اختر الخانة التي تريد الإملاء فيها أولًا، ثم اضغط «إملاء صوتي».";
+            setStatus(reason);
+            return;
+        }
+        ui.mic.disabled = false;
+        ui.mic.className = "jd-primary";
+        setStatus("سيُكتب في: " + labelOf(t) + " — اضغط «إملاء صوتي» (أو Ctrl+Shift+D) واتكلم.");
     }
 
     function paintRecording(on) {
@@ -309,8 +335,7 @@
             ui.mic.disabled = false;
         } else {
             ui.mic.textContent = "إملاء صوتي";
-            ui.mic.className = engine.ok ? "jd-primary" : "jd-quiet";
-            ui.mic.disabled = !engine.ok;
+            paintEngine();
         }
     }
 
@@ -456,8 +481,11 @@
         reason: () => engine.reason
     };
 
-    document.addEventListener("focusin", (e) => remember(e.target), true);
-    document.addEventListener("focusout", (e) => remember(e.target), true);
+    document.addEventListener("focusin", (e) => {
+        remember(e.target);
+        if (!recording) paintEngine();
+    }, true);
+    document.addEventListener("focusout", (e) => { remember(e.target); }, true);
     document.addEventListener("selectionchange", () => {
         const a = document.activeElement;
         if (a && qualifies(a)) remember(a);
