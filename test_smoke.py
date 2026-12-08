@@ -31,7 +31,7 @@ def run():
             assert c.get(path).status_code == 404, path
         assert c.get('/api/search').status_code == 401
         assert c.post('/api/vault/setup-or-verify', json={'password':'short'}).status_code == 400
-        login=c.post('/api/vault/setup-or-verify',json={'password':'ThisIsOnlyATest_123'})
+        login=c.post('/api/vault/setup-or-verify',json={'password':'Synthetic-Pass-2026!'})
         assert login.status_code == 200,login.text
         token=login.json()['token']
         h={'X-Vault-Token': token}
