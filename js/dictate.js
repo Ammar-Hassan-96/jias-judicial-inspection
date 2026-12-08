@@ -23,7 +23,7 @@
     let discard = false;
     let ticker = null;
     let lastInsert = null;     // { el, start, length, text }
-    const engine = { checked: false, ok: false, reason: "" };
+    const engine = { checked: false, ok: false, reason: "", hint: "" };
 
     let ui = null;             // عناصر الشريط بعد بنائه
 
@@ -306,8 +306,8 @@
         if (!engine.ok) {
             ui.mic.disabled = true;
             ui.mic.className = "jd-quiet";
-            setStatus((engine.reason || "محرك التعرف على الصوت غير متاح على هذا الجهاز.") +
-                "\nثبّته مرة واحدة: Setup_Voice_Arabic.cmd");
+            setStatus((engine.reason || "محرك التعرف على الصوت غير متاح على هذا الجهاز.") + "\n" +
+                (engine.hint || "ثبّته مرة واحدة: Setup_Voice_Arabic.cmd"));
             return;
         }
         const t = currentTarget();
@@ -347,8 +347,23 @@
         return fetch("/api/voice/status")
             .then((r) => r.json().then((d) => ({ ok: r.ok, d: d || {} })).catch(() => ({ ok: r.ok, d: {} })))
             .then((res) => {
+                if (res.status === 404) {
+                    // 404 هنا ليس انقطاعًا مؤقتًا: مسار الصوت غير مسجَّل أصلًا لأن ملفًا من
+                    // ملفات البرنامج لم يُحمَّل. لا فائدة من إعادة المحاولة، بل نقول السبب.
+                    engine.checked = true;
+                    engine.ok = false;
+                    engine.reason = "ميزة الصوت غير محمّلة في هذه النسخة من البرنامج: ملف من ملفات البرنامج ناقص.";
+                    engine.hint = "انسخ مجلد البرنامج كاملًا من النسخة الأصلية، ولا تستبدل ملفات فردية، ثم أعد التشغيل.";
+                    paintEngine();
+                    return false;
+                }
                 if (!res.ok) {
-                    if (retry && tries < 120) { tries += 1; setTimeout(() => checkEngine(true), 1500); }
+                    // 401 يعني أن الخزنة مقفلة: إجابة غير نهائية، نعيد السؤال بهدوء.
+                    if (retry && tries < 120) { tries += 1; setTimeout(() => checkEngine(true), 1500); return false; }
+                    engine.checked = true;
+                    engine.ok = false;
+                    engine.reason = "لم أستطع التحقق من محرك الصوت. تأكد أن الخزنة مفتوحة ثم أعد تحميل الصفحة.";
+                    paintEngine();
                     return false;
                 }
                 engine.checked = true;
@@ -358,7 +373,11 @@
                 return true;
             })
             .catch(() => {
-                if (retry && tries < 120) { tries += 1; setTimeout(() => checkEngine(true), 1500); }
+                if (retry && tries < 120) { tries += 1; setTimeout(() => checkEngine(true), 1500); return false; }
+                engine.checked = true;
+                engine.ok = false;
+                engine.reason = "لم أستطع الوصول إلى خدمة الصوت داخل البرنامج. أعد تشغيل البرنامج ثم أعد تحميل الصفحة.";
+                paintEngine();
                 return false;
             });
     }
