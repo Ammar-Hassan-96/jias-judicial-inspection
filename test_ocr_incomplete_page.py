@@ -60,3 +60,41 @@ class AcceptanceGateTest(unittest.TestCase):
 
     def test_low_confidence_rejected(self):
         self.assertFalse(main._ocr_confidence_acceptable(dict(self.HEALTHY, mean_confidence=40.0)))
+
+
+class ShortPageGateTest(unittest.TestCase):
+    """الصفحة القصيرة تُقاس بعدد كلماتها الواثقة، لا بنسبة الكلمات."""
+
+    def test_divider_page_passes(self):
+        # صفحة 137: الباب الحادي عشر، 14 كلمة، ثقة 75.8، نسبة 0.786 (11 كلمة واثقة)
+        self.assertTrue(main._ocr_confidence_acceptable(
+            {"mean_confidence": 75.8, "confident_word_ratio": 0.786, "word_count": 14,
+             "dark_ratio": 0.0252, "ink_coverage": 0.272}))
+
+    def test_last_page_passes(self):
+        self.assertTrue(main._ocr_confidence_acceptable(
+            {"mean_confidence": 85.5, "confident_word_ratio": 1.0, "word_count": 4,
+             "dark_ratio": 0.0201, "ink_coverage": 0.105}))
+
+    def test_two_word_read_fails(self):
+        # قراءة قصيرة رديئة بنسبة كاملة لا تمرّ: كلمتان واثقتان أقل من الحد
+        self.assertFalse(main._ocr_confidence_acceptable(
+            {"mean_confidence": 80.0, "confident_word_ratio": 1.0, "word_count": 2,
+             "dark_ratio": 0.02, "ink_coverage": 0.2}))
+
+    def test_short_low_confidence_fails(self):
+        # قراءة توقيع في المسح: 4 كلمات بثقة 59.5
+        self.assertFalse(main._ocr_confidence_acceptable(
+            {"mean_confidence": 59.5, "confident_word_ratio": 0.5, "word_count": 4,
+             "dark_ratio": 0.0517, "ink_coverage": 0.156}))
+
+    def test_blank_page_fails(self):
+        self.assertFalse(main._ocr_confidence_acceptable(
+            {"mean_confidence": 0.0, "confident_word_ratio": 0.0, "word_count": 0,
+             "dark_ratio": 0.0167, "ink_coverage": 0.0}))
+
+    def test_long_page_still_needs_ratio(self):
+        # صفحة طويلة بنسبة 0.7 تبقى مردودة
+        self.assertFalse(main._ocr_confidence_acceptable(
+            {"mean_confidence": 80.0, "confident_word_ratio": 0.7, "word_count": 200,
+             "dark_ratio": 0.05, "ink_coverage": 0.5}))
