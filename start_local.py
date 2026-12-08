@@ -34,12 +34,12 @@ def main():
         try:
             cert, key = lan_access.ensure_certificate(jias_app.DATA_DIR)
             wifi = True
-        except Exception:
-            # Never crash on a missing openssl: fall back to this computer only.
+        except Exception as exc:
+            # Never crash when the certificate cannot be made: fall back to this computer only.
             print("=" * 60)
-            print("وضع Wi-Fi غير متاح الآن: openssl غير مثبت على هذا الجهاز.")
+            print("وضع Wi-Fi غير متاح الآن: تعذر إنشاء شهادة HTTPS لهذا الجهاز (%s: %s)." % (type(exc).__name__, exc))
             print("سيعمل البرنامج على هذا الحاسوب فقط (وضع LOCAL) وبياناتك بأمان.")
-            print("لتفعيل وصول الهاتف لاحقًا: ثبّت Git for Windows المجاني (فيه openssl) ثم شغّل Run_WiFi.cmd.")
+            print("لتفعيل وصول الهاتف لاحقًا: تأكد من اكتمال المتطلبات (Install_Requirements) ثم شغّل Run_WiFi.cmd.")
             print("=" * 60)
     if wifi:
         port = int(os.environ.get("JIAS_LAN_PORT", "8443"))
