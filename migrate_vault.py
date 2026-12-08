@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import jias_paths
 import secure_database
 
 
@@ -47,7 +48,7 @@ def migrate(source: Path, *, replace: bool = False) -> tuple[Path, Path | None]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    default_data = Path(os.environ.get("JIAS_DATA_DIR", Path.home() / "AppData/Local/JIAS/vault"))
+    default_data = Path(jias_paths.data_dir())
     parser.add_argument("--source", type=Path, default=default_data / "database.db")
     parser.add_argument("--replace", action="store_true", help="استبدال ملف المصدر بعد التصدير والتحقق؛ يتطلب تأكيداً كتابياً.")
     args = parser.parse_args()
