@@ -4,6 +4,7 @@ import fitz
 Rule (user instruction): every date, amount and number read from a scanned page
 is "needs_check" until a person confirms it. Nothing here proves a number is right.
 """
+import io
 import re
 from PIL import Image
 import digit_reader as dr
@@ -33,14 +34,55 @@ def classify_value(western: str) -> dict:
     kind = _kind(western)
     return {"kind": kind, "date_valid": _date_valid(western) if kind == "date" else None}
 
-def second_pass_page(page, page_no: int, text: str, boxes, scale: float):
-    """Return (text_with_second_reading, items). Words tesseract tagged as digits get re-read."""
+_ASCII_TO_ARABIC = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def second_pass_page(page, page_no: int, text: str, boxes, scale: float, layer_lookup=None):
+    """Return (text_with_second_reading, items). Words tesseract tagged as digits get re-read.
+
+    layer_lookup(box_px) -> رقم أو None: رقمٌ من طبقة نص الصفحة يقع في هذا الموضع.
+    الطبقة هنا تُصيب في الأرقام حيث تُخطئ قراءة الشكل، فحين يوجد رقم طبقة في الموضع
+    نفسه لا تُستبدل قيمته بقراءة ثانية.
+    """
     if not boxes:
         return text, []
     pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
     img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    return _second_pass(img, page_no, text, boxes, layer_lookup=layer_lookup)
+
+def second_pass_image(img_bytes: bytes, page_no: int, text: str, boxes):
+    """نفس القراءة الثانية لصورة مستند Word: صورة داخل ملف .docx ليست صفحة PDF،
+    وكانت تمرّ بقراءة واحدة فتخرج أرقامها «١7١» و«7018» بدل ١٢٥ و٢٠١٨."""
+    if not boxes:
+        return text, []
+    try:
+        img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    except Exception:
+        return text, []
+    return _second_pass(img, page_no, text, boxes)
+
+def _second_pass(img, page_no: int, text: str, boxes, layer_lookup=None):
     items, new_text, shown = [], text, []
     for idx, (word, x, y, w, h) in enumerate(boxes, 1):
+        if layer_lookup is not None:
+            try:
+                from_layer = layer_lookup((x, y, w, h))
+            except Exception:
+                from_layer = None
+            if from_layer:
+                # لا يُعاد كتابة النص هنا: الخانة تحمل رقم الطبقة أصلًا من دمج الخلايا،
+                # والاستبدال بالنص يجد أول ظهور للكلمة فيغيّر خانة أخرى تحمل الرقم نفسه
+                shown_word = from_layer.translate(_ASCII_TO_ARABIC)
+                info = classify_value(dr.to_western(from_layer))
+                items.append({
+                    "id": f"p{page_no}-n{idx}", "page": page_no,
+                    "first_read": word, "second_read": from_layer, "used": shown_word,
+                    "agree": False, "replaced": False,
+                    "margin": 1.0, "status": "needs_check", "confirmed": False,
+                    "reason": "رقم من طبقة نص الصفحة في الموضع نفسه",
+                    "box": [x, y, w, h], **info})
+                shown.append(shown_word)
+                continue
         first_clean = _CLEAN.sub("", word)
         first_w = dr.to_western(first_clean).strip("/-.,:")
         if not first_w or h < 8:
@@ -72,15 +114,26 @@ def second_pass_page(page, page_no: int, text: str, boxes, scale: float):
             # reading and let the person decide.
             second_ok = bool(_DATE.match(second_w)) and _date_valid(second_w)
             first_ok = bool(_DATE.match(first_w)) and _date_valid(first_w)
-            close = abs(len(digits_second) - len(digits_first)) <= 1
+            # الاستبدال يشترط عدد أرقام مطابقًا: قيمة بعدد أرقام مختلف ليست تصحيحًا
+            # بل قراءة ثانية لموضع آخر. السماح بفارق رقم واحد هو ما حوّل «1» إلى
+            # «٥٧» و«8» إلى «٥٨» في جدول صفحة 5، و«(٤٧» إلى «٤٨١» في صفحة 89.
+            # عند الاختلاف لا يُستبدل الرقم؛ يبقى كما قرأته الصفحة ويُعلَّم للمراجعة.
+            close = len(digits_second) == len(digits_first)
             if (second_ok and not first_ok) or (close and digits_second and not first_ok) or \
                (close and digits_second and not _DATE.match(first_w)):
                 replaced = True
         if replaced:
-            final_w = second_w
-            shown_word = res["text"]
-            if word in new_text:
+            # الكلمة نفسها قد تتكرر في الصفحة (خانات جدول متطابقة)، والاستبدال بالنص
+            # يأخذ أول ظهور فيغيّر خانة أخرى. حين لا يكون للكلمة موضع واحد في النص
+            # لا يُستبدل شيء ويُعلَّم الموضع للمراجعة.
+            if new_text.count(word) == 1:
+                final_w = second_w
+                shown_word = res["text"]
                 new_text = new_text.replace(word, shown_word, 1)
+            else:
+                replaced = False
+                final_w = first_w
+                shown_word = word
         else:
             shown_word = word
         info = classify_value(final_w)
