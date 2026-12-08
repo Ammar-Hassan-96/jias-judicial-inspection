@@ -423,6 +423,9 @@ _INK_INSIDE_WORDS_MIN = 0.05
 # أقل من هذا العدد من الكلمات: صفحة قصيرة، تُقاس بعدد الكلمات الواثقة لا بنسبتها.
 _SHORT_PAGE_WORDS = 30
 _SHORT_PAGE_CONFIDENT_MIN = 3
+# صفحة طويلة: عدد كبير من الكلمات الواثقة يغني عن نسبة الكلمات.
+_LONG_PAGE_CONFIDENT_WORDS = 100
+_LONG_PAGE_CONFIDENCE_MIN = 70.0
 
 def _page_text_maybe_incomplete(metrics: dict) -> bool:
     """صفحة فيها حبر ظاهر لم تقع عليه الكلمات المقروءة: النص ناقص ولو بدا نصًا.
@@ -451,7 +454,15 @@ def _ocr_confidence_acceptable(metrics: dict) -> bool:
     confidence = float(metrics.get("mean_confidence", 0) or 0)
     ratio = float(metrics.get("confident_word_ratio", 0) or 0)
     words = int(metrics.get("word_count", 0) or 0)
-    if not (confidence >= 75.0 and words > 0):
+    if words <= 0:
+        return False
+    confident_words = int(round(ratio * words))
+    # صفحة طويلة فيها عدد كبير من الكلمات الواثقة تُقرأ ولو أسقطت كلمات رديئة
+    # نسبتها تحت 0.8 أو خفضت الثقة تحت 75: صفحة 6 (فهرس) 164 كلمة، 130 واثقة،
+    # ثقة 74.7، ونسبتها 0.793. ما يُرفض يبقى مرفوضًا: صفحتان خاليتان، وثلاث
+    # قراءات توقيع قصيرة، وصفحة 147 المضطربة (0.008 حبر)، وصفحة كلمتين.
+    long_page_ok = confident_words >= _LONG_PAGE_CONFIDENT_WORDS and confidence >= _LONG_PAGE_CONFIDENCE_MIN
+    if confidence < 75.0 and not long_page_ok:
         return False
     if words < _SHORT_PAGE_WORDS:
         # صفحة قصيرة (صفحة باب، أو صفحة أخيرة بخاتم): كلمة واحدة مردودة تُسقط النسبة
@@ -461,7 +472,7 @@ def _ocr_confidence_acceptable(metrics: dict) -> bool:
         # (1 و5 و7 كلمات) ثقتها 53.0 و72.2 و54.3 فتبقى مردودة بشرط الثقة.
         if int(round(ratio * words)) < _SHORT_PAGE_CONFIDENT_MIN:
             return False
-    elif ratio < 0.8:
+    elif ratio < 0.8 and not long_page_ok:
         return False
     dark_ratio = float(metrics.get("dark_ratio", 0) or 0)
     # خطوط الجدول حبر لا يغطيه صندوق كلمة، فصفحة جدول سليمة تفشل هذا الشرط دائمًا.
