@@ -35,7 +35,7 @@ PARTS = [
 ]
 
 _PARTS_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "jias_parts")
-for _part in PARTS:
-    _path = _os.path.join(_PARTS_DIR, _part + ".py")
-    with open(_path, encoding="utf-8") as _f:
-        exec(compile(_f.read(), _path, "exec"), globals())
+# جزء ناقص أو تالف لا يُسقط البرنامج: يُسمّى سببه ويستمر الباقي (parts_loader).
+import parts_loader as _parts_loader
+PART_ERRORS = _parts_loader.load(PARTS, _PARTS_DIR, globals())
+_parts_loader.require_app(globals(), PART_ERRORS)
