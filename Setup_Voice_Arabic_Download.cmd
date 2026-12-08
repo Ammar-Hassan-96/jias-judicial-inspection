@@ -11,7 +11,7 @@ echo This file downloads the whisper.cpp engine and the Arabic model from
 echo their official sources, checks the fingerprint of each file, and puts
 echo them in the voice_engine folder next to the program.
 echo No admin rights, and no internet needed after this run.
-echo Arabic instructions: see the file "khotwat_tarkeeb_alsawt.txt" in this folder.
+echo Arabic instructions: open the file Voice_Install_Arabic.txt in this folder.
 echo.
 
 set "ENGINE=voice_engine"
