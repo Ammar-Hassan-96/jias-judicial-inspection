@@ -20,6 +20,12 @@ import re
 import sys
 import time
 
+# وحدة تحكم ويندوز الافتراضية لا تطبع العربية؛ هذا يجعل الطباعة لا تنكسر لو شُغّل الملف بنقرة مزدوجة.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAMPLES = os.path.join(HERE, "qa_fixtures", "voice")
 MODELS = os.path.join(HERE, "voice_models")

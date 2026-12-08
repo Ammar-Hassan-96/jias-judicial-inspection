@@ -4,7 +4,7 @@ rem Trusted private network only. Needs openssl (free); Git for Windows includes
 setlocal
 cd /d "%~dp0"
 chcp 65001 >nul
-title تشغيل البرنامج مع فتحه على الهاتف أو التابلت
+title Run the program and open it on your phone or tablet
 
 set "OPENSSL="
 where openssl >nul 2>nul
@@ -20,13 +20,13 @@ if not defined OPENSSL if exist "%ProgramFiles(x86)%\Git\usr\bin\openssl.exe" (
 
 if not defined OPENSSL (
   echo ============================================================
-  echo  فتح البرنامج على الهاتف أو التابلت يحتاج أداة openssl المجانية،
-  echo  وهي غير موجودة على هذا الجهاز.
+  echo  Opening the program on your phone or tablet needs the free openssl tool,
+  echo  and it is not present on this computer.
   echo.
-  echo  الحل: ثبّت Git for Windows المجاني ^(جواه openssl^)، ثم شغّل هذا
-  echo  الملف مرة أخرى.
+  echo  Fix: install Git for Windows, it includes openssl, then run this
+  echo  file again.
   echo.
-  echo  وسأشغّل لك البرنامج الآن على هذا الحاسوب فقط، وبياناتك كما هي.
+  echo  I will start the program now on this computer only; your data is untouched.
   echo ============================================================
   echo.
   pause

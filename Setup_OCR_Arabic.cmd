@@ -1,13 +1,13 @@
 @echo off
-rem تجهيز القراءة العربية بخطوة واحدة:
-rem 1) يستخدم Tesseract المثبت على الجهاز إن وُجد، وينسخه داخل مجلد البرنامج.
-rem 2) وإلا ينزّله من أكثر من مصدر ويثبته صامتًا.
-rem 3) ينزّل حزمة اللغة العربية إن كانت ناقصة.
-rem 4) يتحقق من الاثنين. يحتاج إنترنت مرة واحدة فقط لو مش مثبت.
+rem One-step Arabic reading setup:
+rem 1) uses Tesseract installed on the computer when present, and copies it into the program folder.
+rem 2) otherwise downloads it from more than one source and installs it silently.
+rem 3) downloads the Arabic language data when missing.
+rem 4) verifies both. Needs internet once only if not installed.
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 chcp 65001 >nul
-title تجهيز القراءة العربية (OCR)
+title Arabic reading setup (OCR)
 
 set "HERE=%~dp0"
 set "TESSDIR=%HERE%Tesseract-OCR"
@@ -20,11 +20,11 @@ set "ARAURL1=https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/main/
 set "ARAURL2=https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_best@main/ara.traineddata"
 
 echo ================================================
-echo    تجهيز القراءة العربية
+echo    Arabic reading setup
 echo ================================================
 echo.
 
-rem ---------- 1) Tesseract موجود على الجهاز؟ ----------
+rem ---------- 1) Is Tesseract on this computer? ----------
 set "SYS="
 if exist "%ProgramFiles%\Tesseract-OCR\tesseract.exe" set "SYS=%ProgramFiles%\Tesseract-OCR"
 set "PF86=%ProgramFiles(x86)%"
@@ -33,28 +33,28 @@ if not defined SYS if exist "%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe
 if not defined SYS for /f "delims=" %%P in ('where tesseract.exe 2^>nul') do if not defined SYS for %%D in ("%%~dpP") do set "SYS=%%~fD"
 
 if defined SYS if not exist "%TESSDIR%\tesseract.exe" (
-  echo وجدت Tesseract مثبتًا على الجهاز في:
+  echo Found Tesseract installed on this computer in:
   echo    %SYS%
-  echo وسأستخدمه بدل تنزيل نسخة جديدة.
+  echo I will use it instead of downloading a new copy.
   xcopy /E /I /Y "%SYS%" "%TESSDIR%" >nul 2>nul
 )
 if exist "%TESSDIR%\tesseract.exe" goto langpack
 
-rem ---------- 2) تنزيل المثبت ----------
-echo لم أجد Tesseract على الجهاز، وسأنزّله الآن، حجمه نحو 50 ميجابايت.
-echo لا تغلق النافذة.
+rem ---------- 2) Download the installer ----------
+echo I did not find Tesseract on this computer; downloading it now, about 50 MB.
+echo Do not close this window.
 echo.
 if exist "%SETUP%" del /q "%SETUP%" >nul 2>nul
 call :getfile "%TESSURL1%" "%SETUP%" 30000000
 if not defined OK (
-  echo تعذّر المصدر الأول، أجرّب المصدر الثاني...
+  echo First source failed, trying the second source...
   call :getfile "%TESSURL2%" "%SETUP%" 30000000
 )
 if not defined OK goto try_winget
 
 :install_silent
 echo.
-echo جارٍ التثبيت داخل مجلد البرنامج. قد تظهر نافذة صلاحية من Windows، اضغط نعم.
+echo Installing into the program folder. A Windows permission window may appear: click Yes.
 set "SILENTDIR=%SystemDrive%\JIAS-tesseract"
 if exist "%SILENTDIR%" rd /s /q "%SILENTDIR%" >nul 2>nul
 start /wait "" "%SETUP%" /S /D=%SILENTDIR%
@@ -63,12 +63,12 @@ if not exist "%SILENTDIR%\tesseract.exe" goto manual_install
 xcopy /E /I /Y "%SILENTDIR%" "%TESSDIR%" >nul
 if not exist "%TESSDIR%\tesseract.exe" goto manual_install
 rd /s /q "%SILENTDIR%" >nul 2>nul
-echo تم تثبيت Tesseract داخل مجلد البرنامج.
+echo Tesseract installed inside the program folder.
 goto langpack
 
 :try_winget
 echo.
-echo التنزيل المباشر لم ينجح. سأجرّب مدير حزم ويندوز إن كان متاحًا.
+echo The direct download did not work. Trying the Windows package manager if available.
 where winget >nul 2>nul
 if errorlevel 1 goto dl_fail
 winget install --id UB-Mannheim.TesseractOCR --exact --silent --accept-package-agreements --accept-source-agreements
@@ -76,7 +76,7 @@ timeout /t 5 >nul
 if exist "%ProgramFiles%\Tesseract-OCR\tesseract.exe" (
   xcopy /E /I /Y "%ProgramFiles%\Tesseract-OCR" "%TESSDIR%" >nul 2>nul
   if exist "%TESSDIR%\tesseract.exe" (
-    echo تم تثبيت Tesseract من مدير الحزم.
+    echo Tesseract installed from the package manager.
     goto langpack
   )
 )
@@ -84,16 +84,16 @@ goto dl_fail
 
 :manual_install
 echo.
-echo التثبيت الصامت لم ينجح على هذا الجهاز.
-echo سأفتح المثبت العادي الآن. في شاشة المجلد اختر هذا المسار:
+echo The silent install did not work on this computer.
+echo Opening the normal installer now. In the folder screen choose this path:
 echo    %TESSDIR%
-echo ثم اضغط Next حتى النهاية.
+echo then click Next until the end.
 echo.
 start /wait "" "%SETUP%"
 if exist "%TESSDIR%\tesseract.exe" goto langpack
 echo.
-echo لم أجد Tesseract بعد التثبيت في: %TESSDIR%
-echo أعد تشغيل هذا الملف، أو ثبّته يدويًا في هذا المسار بالضبط.
+echo I did not find Tesseract after the install in: %TESSDIR%
+echo Run this file again, or install it by hand in exactly this path.
 echo.
 pause
 exit /b 1
@@ -104,30 +104,30 @@ if not exist "%TESSDATA%" mkdir "%TESSDATA%"
 findstr /i /c:"ara" "%TEMP%\jias_langs.txt" >nul
 if not errorlevel 1 goto verify
 
-rem حزمة العربية تُسلَّم داخل البرنامج في offline_ocr، فتُنسخ محليًا بلا إنترنت.
+rem The Arabic data ships inside the program in offline_ocr, so it is copied locally with no internet.
 set "BUNDLED=%HERE%offline_ocr\ara.traineddata"
 if exist "%BUNDLED%" (
-  echo نسخ حزمة اللغة العربية من داخل البرنامج، بلا إنترنت...
+  echo Copying the Arabic language data from inside the program, no internet...
   copy /Y "%BUNDLED%" "%TESSDATA%\ara.traineddata" >nul 2>nul
   "%TESSDIR%\tesseract.exe" --list-langs > "%TEMP%\jias_langs.txt" 2>nul
   findstr /i /c:"ara" "%TEMP%\jias_langs.txt" >nul
   if not errorlevel 1 goto verify
-  echo تعذّر النسخ، سأجرّب التنزيل.
+  echo Copy failed, trying the download.
 )
 
 echo.
-echo الخطوة الأخيرة: تنزيل حزمة اللغة العربية، حجمها نحو 12 ميجابايت.
+echo Last step: downloading the Arabic language data, about 12 MB.
 set "OK="
 call :getfile "%ARAURL1%" "%TESSDATA%\ara.traineddata" 1000000
 if not defined OK (
-  echo تعذّر المصدر الأول، أجرّب المصدر الثاني...
+  echo First source failed, trying the second source...
   call :getfile "%ARAURL2%" "%TESSDATA%\ara.traineddata" 1000000
 )
 if not defined OK goto ara_fail
 
 :verify
 echo.
-echo التحقق النهائي...
+echo Final verification...
 "%TESSDIR%\tesseract.exe" --version >nul 2>nul
 if errorlevel 1 goto verify_fail
 "%TESSDIR%\tesseract.exe" --list-langs > "%TEMP%\jias_langs.txt" 2>nul
@@ -135,8 +135,8 @@ findstr /i /c:"ara" "%TEMP%\jias_langs.txt" >nul
 if errorlevel 1 goto verify_fail
 del /q "%TEMP%\jias_langs.txt" >nul 2>nul
 echo.
-echo تم. القراءة العربية جاهزة داخل البرنامج.
-echo ارجع إلى START_HERE.cmd واختر 4 للتأكد.
+echo Done. Arabic reading is ready inside the program.
+echo Go back to START_HERE.cmd and choose 4 to confirm.
 echo.
 pause
 exit /b 0
@@ -152,32 +152,32 @@ exit /b 0
 
 :dl_fail
 echo.
-echo تعذّر تنزيل Tesseract من كل المصادر. تأكد من الاتصال بالإنترنت، أو من أن
-echo شبكة العمل لا تمنع مواقع التنزيل، ثم أعد المحاولة.
-echo ولو الإنترنت مقطوعًا عندك، نزّل الملف من حاسوب آخر من أحد هذين الرابطين:
+echo Could not download Tesseract from any source. Check the internet connection, or that
+echo the work network does not block download sites, then try again.
+echo If you have no internet here, download the file on another computer from one of these links:
 echo    %TESSURL1%
 echo    %TESSURL2%
-echo ثم ضعه بجوار هذا الملف باسم jias_tesseract_setup.exe، أو ثبّت Tesseract
-echo يدويًا في المجلد: %TESSDIR%
+echo then put it next to this file as jias_tesseract_setup.exe, or install Tesseract
+echo by hand in the folder: %TESSDIR%
 echo.
 pause
 exit /b 1
 
 :ara_fail
 echo.
-echo تعذّر تنزيل حزمة اللغة العربية. تأكد من الاتصال ثم أعد المحاولة.
-echo الملف المطلوب (ara.traineddata) من أحد الرابطين:
+echo Could not download the Arabic language data. Check the connection then try again.
+echo The needed file (ara.traineddata) from one of these links:
 echo    %ARAURL1%
 echo    %ARAURL2%
-echo ويوضع في: %TESSDATA%\ara.traineddata
+echo and it goes in: %TESSDATA%\ara.traineddata
 echo.
 pause
 exit /b 1
 
 :verify_fail
 echo.
-echo ثُبّت Tesseract لكن التحقق النهائي لم ينجح، أو حزمة العربية غير مقروءة.
-echo جرّب إعادة تشغيل الجهاز ثم شغّل هذا الملف مرة أخرى.
+echo Tesseract installed but the final check did not pass, or the Arabic data is unreadable.
+echo Try restarting the computer then run this file again.
 echo.
 pause
 exit /b 1

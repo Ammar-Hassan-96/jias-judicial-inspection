@@ -1,28 +1,28 @@
 @echo off
-rem صفحة البداية: كل ما يحتاجه المستخدم من مكان واحد.
+rem Start page: everything the user needs in one place.
 setlocal
 cd /d "%~dp0"
 chcp 65001 >nul
-title المرجع في التفتيش القضائي
+title Judicial Inspection Reference
 
 :menu
 cls
 echo ================================================
-echo    المرجع في التفتيش القضائي
+echo    Judicial Inspection Reference
 echo ================================================
 echo.
-echo  1  تشغيل البرنامج
-echo  2  تجهيز القراءة العربية (يستخدم المثبت الموجود، أو ينزّله هو، ثم اللغة العربية)
-echo  3  تجهيز الذكاء الاصطناعي (ينزّل Ollama والنموذج، نحو 4 جيجابايت)
-echo  4  فحص التجهيز على هذا الجهاز
-echo  5  نسخة احتياطية للخزنة
-echo  6  تثبيت متطلبات التشغيل (مرة واحدة، يحتاج إنترنت)
-echo  7  تشغيل مع فتح البرنامج على الهاتف أو التابلت (نفس شبكة الواي فاي)
-echo  8  تشغيل الذكاء الاصطناعي المحلي من الحزمة المرفقة (بلا إنترنت)
-echo  0  خروج
+echo  1  Run the program
+echo  2  Set up Arabic reading: uses the installed copy, or downloads it, then the Arabic data
+echo  3  Set up local AI: downloads Ollama and the model, about 4 GB
+echo  4  Check the setup on this computer
+echo  5  Vault backup
+echo  6  Install the runtime requirements, once, needs internet
+echo  7  Run and open the program on your phone or tablet, same Wi-Fi network
+echo  8  Run local AI from the bundled package, no internet
+echo  0  Exit
 echo.
 set "CHOICE="
-set /p CHOICE=اكتب رقم الاختيار ثم Enter: 
+set /p CHOICE=Enter the choice number then press Enter: 
 
 if "%CHOICE%"=="1" goto run
 if "%CHOICE%"=="2" goto ocr
@@ -33,7 +33,7 @@ if "%CHOICE%"=="6" goto reqs
 if "%CHOICE%"=="7" goto wifi
 if "%CHOICE%"=="8" goto aioffline
 if "%CHOICE%"=="0" goto end
-echo اختيار غير معروف. اكتب رقمًا من القائمة.
+echo Unknown choice. Enter a number from the list.
 timeout /t 2 >nul
 goto menu
 
@@ -75,8 +75,8 @@ goto end
 
 :needreqs
 echo.
-echo متطلبات التشغيل غير مثبتة بعد على هذا الجهاز.
-echo سأشغّل تثبيت المتطلبات الآن، ويحتاج إنترنت مرة واحدة.
+echo The runtime requirements are not installed on this computer yet.
+echo I will run the requirements install now; it needs internet once.
 echo.
 pause
 call "%~dp0Install_Requirements.cmd"

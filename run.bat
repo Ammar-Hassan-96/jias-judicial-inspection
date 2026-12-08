@@ -14,7 +14,7 @@ rem Do NOT force OLLAMA_MODEL here: the app picks the model itself (readiness pa
 rem A model forced here would win at every start, block the automatic button, and undo any in-app pick.
 if not defined OLLAMA_NUM_CTX set "OLLAMA_NUM_CTX=8192"
 if not defined JIAS_DATA_DIR if exist "D:\" set "JIAS_DATA_DIR=D:\JIAS\vault"
-rem المحرك المحلي: يُفضّل الحزمة المرفقة (offline_ai) لأنها تعمل بلا إنترنت، ثم فولدر ollama القديم، ثم المثبت على الجهاز.
+rem Local engine: prefer the bundled package offline_ai because it works offline, then the old ollama folder, then the installed one.
 if exist "%~dp0offline_ai\ollama\ollama.exe" (
   set "JIAS_OLLAMA=%~dp0offline_ai\ollama"
 ) else if exist "%~dp0ollama\ollama.exe" (

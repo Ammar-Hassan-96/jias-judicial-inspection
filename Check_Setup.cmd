@@ -1,9 +1,9 @@
 @echo off
-rem فحص التجهيز: يقول بالعربي إيه اللي موجود وإيه اللي ناقص، بدون تثبيت أي حاجة.
+rem Setup check: says in plain English what is present and what is missing. Installs nothing.
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 chcp 65001 >nul
-title فحص التجهيز - المرجع في التفتيش القضائي
+title Setup Check - Judicial Inspection Reference
 set "MISSING="
 set "PYOK=0"
 set "VENVOK=0"
@@ -13,38 +13,38 @@ set "OLLAMAOK=0"
 set "MODELOK=0"
 
 echo ================================================
-echo    فحص التجهيز على هذا الجهاز
+echo    Setup check on this computer
 echo ================================================
 echo.
 
-echo [1] بايثون
+echo [1] Python
 python --version >nul 2>nul
 if errorlevel 1 (
-  echo     غير موجود. ثبّت بايثون 3.11 أو أحدث من python.org وفعّل Add to PATH.
-  set "MISSING=!MISSING! بايثون"
+  echo     not found. Install Python 3.11 or newer from python.org and tick Add to PATH.
+  set "MISSING=!MISSING! python"
 ) else (
-  for /f "tokens=*" %%v in ('python --version 2^>^&1') do echo     موجود: %%v
+  for /f "tokens=*" %%v in ('python --version 2^>^&1') do echo     found: %%v
   set "PYOK=1"
 )
 echo.
 
-echo [2] مكتبات التشغيل
+echo [2] Runtime libraries
 if exist ".venv\Scripts\python.exe" (
   ".venv\Scripts\python.exe" -c "import fastapi, uvicorn, fitz, docx, httpx, pytesseract, PIL, rank_bm25, sqlcipher3" >nul 2>nul
   if errorlevel 1 (
-    echo     البيئة موجودة لكن المكتبات ناقصة. شغّل الاختيار 6 من صفحة البداية.
-    set "MISSING=!MISSING! مكتبات"
+    echo     the environment exists but libraries are missing. Run choice 6 from the start page.
+    set "MISSING=!MISSING! libraries"
   ) else (
-    echo     موجودة وسليمة.
+    echo     present and complete.
     set "VENVOK=1"
   )
 ) else (
-  echo     غير مثبتة. شغّل الاختيار 6 من صفحة البداية.
-  set "MISSING=!MISSING! مكتبات"
+  echo     not installed. Run choice 6 from the start page.
+  set "MISSING=!MISSING! libraries"
 )
 echo.
 
-echo [3] القراءة العربية
+echo [3] Arabic reading (OCR)
 set "PF86=%ProgramFiles(x86)%"
 if exist "%~dp0Tesseract-OCR\tesseract.exe" (
   set "TESS=%~sdp0Tesseract-OCR\tesseract.exe"
@@ -61,72 +61,72 @@ if exist "%~dp0Tesseract-OCR\tesseract.exe" (
 if defined TESS (
   set "TESSVER="
   for /f "tokens=*" %%v in ('"!TESS!" --version 2^>^&1') do if not defined TESSVER set "TESSVER=%%v"
-  echo     البرنامج موجود: !TESSVER!
+  echo     program found: !TESSVER!
   set "TESSOK=1"
   "!TESS!" --list-langs 2>nul | findstr /i /c:"ara" >nul
   if errorlevel 1 (
-    echo     اللغة العربية غير موجودة. شغّل الاختيار 2 من صفحة البداية.
-    set "MISSING=!MISSING! اللغة-العربية"
+    echo     Arabic language data missing. Run choice 2 from the start page.
+    set "MISSING=!MISSING! arabic-ocr"
   ) else (
-    echo     اللغة العربية موجودة.
+    echo     Arabic language data present.
     set "ARAOK=1"
   )
 ) else (
-  echo     غير مثبت. شغّل الاختيار 2 من صفحة البداية وهو ينزّله ويضبطه.
-  set "MISSING=!MISSING! قراءة-عربية"
+  echo     not installed. Run choice 2 from the start page; it downloads and sets it up.
+  set "MISSING=!MISSING! arabic-ocr"
 )
 echo.
 
-echo [4] الذكاء الاصطناعي المحلي
+echo [4] Local AI
 set "OLLAMA_EXE="
 if exist "%~dp0offline_ai\ollama\ollama.exe" (
   set "OLLAMA_EXE=%~dp0offline_ai\ollama\ollama.exe"
   set "OLLAMA_MODELS=%~dp0offline_ai\ollama\models"
-  echo     الحزمة المرفقة موجودة: offline_ai
+  echo     bundled package present: offline_ai
 )
 if not defined OLLAMA_EXE if exist "%~dp0ollama\ollama.exe" (
   set "OLLAMA_EXE=%~dp0ollama\ollama.exe"
   set "OLLAMA_MODELS=%~dp0ollama\models"
-  echo     الحزمة المرفقة موجودة: ollama
+  echo     bundled package present: ollama
 )
 if not defined OLLAMA_EXE (
   where ollama >nul 2>nul && set "OLLAMA_EXE=ollama"
 )
 if not defined OLLAMA_EXE if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" set "OLLAMA_EXE=%LOCALAPPDATA%\Programs\Ollama\ollama.exe"
 if defined OLLAMA_EXE (
-  echo     البرنامج موجود.
+  echo     program present.
   set "OLLAMAOK=1"
   "!OLLAMA_EXE!" list 2>nul | findstr /i /c:"qwen2.5:3b" >nul
   if errorlevel 1 (
-    echo     النموذج غير منزّل. شغّل الاختيار 3 من صفحة البداية (أو 8 لو عندك الحزمة offline_ai).
-    set "MISSING=!MISSING! نموذج-الذكاء"
+    echo     model not downloaded. Run choice 3 from the start page, or 8 if you have the offline_ai bundle.
+    set "MISSING=!MISSING! ai-model"
   ) else (
-    echo     النموذج منزّل وجاهز.
+    echo     model downloaded and ready.
     set "MODELOK=1"
   )
 ) else (
-  echo     غير مثبت. شغّل الاختيار 3 من صفحة البداية (أو 8 لو عندك الحزمة offline_ai) وهو ينزّله ويضبطه.
-  set "MISSING=!MISSING! ذكاء-اصطناعي"
+  echo     not installed. Run choice 3 from the start page, or 8 if you have the offline_ai bundle.
+  set "MISSING=!MISSING! local-ai"
 )
 echo.
 
 echo ================================================
 if "%PYOK%"=="1" if "%VENVOK%"=="1" (
-  echo  البرنامج جاهز للتشغيل: الاختيار 1 من صفحة البداية.
+  echo  The program is ready to run: choice 1 from the start page.
 ) else (
-  echo  البرنامج غير جاهز للتشغيل بعد.
+  echo  The program is not ready to run yet.
 )
 if "%TESSOK%"=="1" if "%ARAOK%"=="1" (
-  echo  القراءة العربية جاهزة.
+  echo  Arabic reading is ready.
 ) else (
-  echo  القراءة العربية غير جاهزة.
+  echo  Arabic reading is not ready.
 )
 if "%OLLAMAOK%"=="1" if "%MODELOK%"=="1" (
-  echo  الذكاء الاصطناعي جاهز. وهو اختياري: البرنامج يفتح ويعمل بدونه.
+  echo  Local AI is ready. It is optional: the program opens and works without it.
 ) else (
-  echo  الذكاء الاصطناعي غير جاهز. وهو اختياري: البرنامج يفتح ويعمل بدونه.
+  echo  Local AI is not ready. It is optional: the program opens and works without it.
 )
-if not "%MISSING%"=="" echo  الناقص:%MISSING%
+if not "%MISSING%"=="" echo  Missing:%MISSING%
 echo ================================================
 echo.
 pause

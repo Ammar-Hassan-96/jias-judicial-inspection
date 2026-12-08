@@ -1,12 +1,12 @@
 @echo off
-rem تجهيز الذكاء الاصطناعي المحلي بخطوة واحدة:
-rem 1) ينزّل Ollama ويثبته صامتًا إن لم يكن مثبتًا.
-rem 2) ينزّل النموذج qwen2.5:3b.
-rem 3) يتحقق من عمله. يحتاج إنترنت مرة واحدة.
+rem One-step local AI setup:
+rem 1) downloads Ollama and installs it silently if it is not installed.
+rem 2) downloads the qwen2.5:3b model.
+rem 3) verifies that it works. Needs internet once.
 setlocal
 cd /d "%~dp0"
 chcp 65001 >nul
-title تجهيز الذكاء الاصطناعي المحلي
+title Local AI setup
 
 set "HERE=%~dp0"
 set "SETUP=%TEMP%\jias_ollama_setup.exe"
@@ -25,22 +25,22 @@ if not errorlevel 1 set "OLLAMA=ollama.exe"
 if defined OLLAMA goto have
 
 echo.
-echo الخطوة 1 من 3: تنزيل محرك Ollama، حجمه نحو 2 جيجابايت.
-echo لا تغلق النافذة. قد يستغرق التنزيل ربع ساعة أو أكثر حسب سرعة الإنترنت.
+echo Step 1 of 3: downloading the Ollama engine, about 2 GB.
+echo Do not close this window. The download may take 15 minutes or more depending on your connection.
 echo.
 if exist "%SETUP%" del /q "%SETUP%" >nul 2>nul
 set "GOT="
 curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 20 -A "%UA%" -o "%SETUP%" "%OLLAMAURL%"
 if exist "%SETUP%" for %%A in ("%SETUP%") do if %%~zA GEQ 200000000 set "GOT=1"
 if not defined GOT (
-  echo تعذّر المصدر الأول، أجرّب مصدر GitHub مباشرة...
+  echo First source failed, trying GitHub directly...
   curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 20 -A "%UA%" -o "%SETUP%" "%OLLAMAURL2%"
   if exist "%SETUP%" for %%A in ("%SETUP%") do if %%~zA GEQ 200000000 set "GOT=1"
 )
 if not defined GOT goto dl_fail
 
 echo.
-echo الخطوة 2 من 3: التثبيت الصامت. لا تظهر أي شاشات.
+echo Step 2 of 3: silent install. No windows will appear.
 echo.
 start /wait "" "%SETUP%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
 timeout /t 8 >nul
@@ -48,21 +48,21 @@ if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" set "OLLAMA=%LOCALAPPDATA%\
 if defined OLLAMA goto have
 
 echo.
-echo لم أجد Ollama بعد التثبيت الصامت. سأفتح المثبت العادي، اضغط Install ثم Finish.
+echo I did not find Ollama after the silent install. Opening the normal installer: click Install then Finish.
 echo.
 start /wait "" "%SETUP%"
 if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" set "OLLAMA=%LOCALAPPDATA%\Programs\Ollama\ollama.exe"
 if defined OLLAMA goto have
 echo.
-echo لم يكتمل تثبيت Ollama. أعد تشغيل الجهاز ثم شغّل هذا الملف مرة أخرى.
+echo The Ollama install did not complete. Restart the computer then run this file again.
 echo.
 pause
 exit /b 1
 
 :have
 echo.
-echo وجدت Ollama في: %OLLAMA%
-echo جارٍ تشغيله في الخلفية...
+echo Found Ollama in: %OLLAMA%
+echo Starting it in the background...
 start "" /B "%OLLAMA%" serve >nul 2>nul
 set "TRIES=0"
 :wait_srv
@@ -75,44 +75,44 @@ goto wait_srv
 :srv_ok
 
 echo.
-echo الخطوة 3 من 3: تنزيل النموذج %MODEL%، حجمه نحو 2 جيجابايت.
-echo لا تغلق النافذة.
+echo Step 3 of 3: downloading the model %MODEL%, about 2 GB.
+echo Do not close this window.
 echo.
 "%OLLAMA%" pull %MODEL%
 if errorlevel 1 goto model_fail
 
 echo.
-echo التحقق من النموذج...
+echo Verifying the model...
 "%OLLAMA%" list > "%TEMP%\jias_ollama_list.txt" 2>nul
 findstr /C:"qwen2.5" "%TEMP%\jias_ollama_list.txt" >nul
 if errorlevel 1 goto model_fail
 del /q "%TEMP%\jias_ollama_list.txt" >nul 2>nul
 
 echo.
-echo تم. الذكاء الاصطناعي المحلي جاهز.
-echo افتح البرنامج، ثم صفحة «جاهزية التشغيل المحلي»، واختر النموذج.
-echo وإن كان جهازك 16 جيجابايت أو أكثر وتريد نموذجًا أدق: افتح هذا الملف بالنص
-echo وغيّر السطر set "MODEL=qwen2.5:3b" إلى qwen2.5:7b ثم شغّله.
+echo Done. Local AI is ready.
+echo Open the program, then the local readiness page, and pick the model.
+echo If your computer has 16 GB or more and you want a more accurate model: open this file in a text
+echo editor and change the line set "MODEL=qwen2.5:3b" to qwen2.5:7b then run it.
 echo.
 pause
 exit /b 0
 
 :dl_fail
 echo.
-echo تعذّر تنزيل Ollama. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.
-echo وإن كان الإنترنت مقطوعًا عندك، نزّله من حاسوب آخر من أحد هذين الرابطين:
+echo Could not download Ollama. Check the internet connection then try again.
+echo If you have no internet here, download it on another computer from one of these links:
 echo    %OLLAMAURL%
 echo    %OLLAMAURL2%
-echo وثبّته على هذا الجهاز، ثم شغّل هذا الملف مرة أخرى.
+echo and install it on this computer, then run this file again.
 echo.
 pause
 exit /b 1
 
 :model_fail
 echo.
-echo نزل Ollama لكن النموذج لم يكتمل.
-echo تأكد من الإنترنت ومن أن Ollama يعمل، ثم شغّل هذا الملف مرة أخرى.
-echo وإن تكرر الخطأ: افتح نافذة أوامر واكتب: ollama pull %MODEL%
+echo Ollama downloaded but the model did not finish.
+echo Check the internet and that Ollama is running, then run this file again.
+echo If the error repeats: open a command window and type: ollama pull %MODEL%
 echo.
 pause
 exit /b 1

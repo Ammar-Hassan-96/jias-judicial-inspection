@@ -1,6 +1,6 @@
 @echo off
-rem يبني نسخة الملف الواحد JIAS.exe من المصدر. يحتاج Python والمكتبات مثبتة (Install_Requirements.cmd).
-rem الناتج: dist\JIAS.exe
+rem Builds the single-file JIAS.exe from source. Needs Python and the libraries installed, see Install_Requirements.cmd.
+rem Output: dist\JIAS.exe
 setlocal
 cd /d "%~dp0"
 chcp 65001 >nul
