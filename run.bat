@@ -13,7 +13,9 @@ if not defined JIAS_PYTHON (
 rem Do NOT force OLLAMA_MODEL here: the app picks the model itself (readiness page, manual or automatic).
 rem A model forced here would win at every start, block the automatic button, and undo any in-app pick.
 if not defined OLLAMA_NUM_CTX set "OLLAMA_NUM_CTX=8192"
-if not defined JIAS_DATA_DIR if exist "D:\" set "JIAS_DATA_DIR=D:\JIAS\vault"
+rem The data folder rule (D:\JIAS\vault when a D: drive exists, else AppData) now lives
+rem in ONE place: jias_paths.py. Do not set JIAS_DATA_DIR here; a second copy could disagree
+rem with the built JIAS.exe and make an existing vault look lost.
 rem Local engine: prefer the bundled package offline_ai because it works offline, then the old ollama folder, then the installed one.
 if exist "%~dp0offline_ai\ollama\ollama.exe" (
   set "JIAS_OLLAMA=%~dp0offline_ai\ollama"
