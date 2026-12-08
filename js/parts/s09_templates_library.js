@@ -125,6 +125,7 @@ function renderTemplatesLists() {
         const id = Number(t.id);
         const chars = Number(t.content_length || String(t.snippet || "").length);
         const charsLabel = t.text_read_failed ? "تعذّرت قراءة النص الآن" : `${chars} حرف`;
+        const readingNow = ["pending", "retry"].includes(String(t.derived_status || ""));
         return `
         <div style="border:1px solid #cbd5d8; border-right:5px solid #c59b27; border-radius:10px; padding:14px 18px; margin-bottom:10px; background:#f9fbfb;">
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -139,6 +140,7 @@ function renderTemplatesLists() {
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
                 <button type="button" class="legal-ref-open-doc" onclick="openReferenceDocument(${id}, ${JSON.stringify(String(t.title || "")).replace(/"/g, "&quot;")})">📄 فتح المستند</button>
                 <button type="button" class="legal-ref-expand" data-expand-target="${id}" onclick="toggleReferenceText(${id})">📖 عرض النص كاملاً (${charsLabel})</button>
+                ${readingNow ? `<span class="legal-ref-reading" title="لم ينته استخراج نص هذا النموذج بعد، فلا يدخل بحث المساعد حتى ينتهي">⏳ قيد القراءة — لا يدخل بحث المساعد بعد</span>` : ""}
             </div>
             <pre class="legal-ref-fulltext" id="legal-ref-full-${id}" hidden dir="auto"></pre>
         </div>`;
