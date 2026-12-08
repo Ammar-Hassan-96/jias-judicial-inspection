@@ -7,7 +7,10 @@ def _render_pdf_page(file_bytes: bytes, page_number: int, dpi: int) -> bytes:
     page = doc[page_number - 1]
     # Some scanned PDFs have unusually large page dimensions. Clamp the actual
     # preview render rather than returning 413 for every offered DPI setting.
-    max_preview_pixels = 6_000_000
+    # The cap is above a full A4 page at 300 DPI (8.7 megapixels) on purpose: the
+    # review screen must read the same render the extraction reads, otherwise the
+    # cells flagged for the reviewer are not the cells the record was built from.
+    max_preview_pixels = 12_000_000
     max_preview_dimension = 5000
     scale = dpi / 72.0
     page_width = max(1.0, float(page.rect.width))
@@ -189,29 +192,53 @@ def _ocr_result_color(result: dict) -> str:
         return "yellow"
     return "green"
 
-def _build_ocr_result(session: dict, page_number: int, img_bytes: bytes, dpi: int) -> dict:
-    recognized, confidence = _ocr_image_with_confidence(img_bytes)
-    # Numbers get the same double-reading check here as in the deposit flow: no
-    # number shown in the preview may look settled when it is not.
-    digit_boxes = confidence.pop("_digit_boxes", [])
-    numeric_items = []
+def _single_page_pdf(file_bytes: bytes, page_number: int) -> bytes:
+    """نسخة من الصفحة وحدها، ليُقرأ منها ما يُقرأ من الملف كله بالضبط."""
+    doc = fitz.open(stream=file_bytes, filetype="pdf")
     try:
-        doc = fitz.open(stream=session["file_bytes"], filetype="pdf")
-        page = doc[page_number - 1]
-        recognized, numeric_items = numeric_audit.second_pass_page(
-            page, page_number, recognized, digit_boxes,
-            float(dpi or 180) / 72.0)
+        doc.select([page_number - 1])
+        return doc.tobytes()
+    finally:
         doc.close()
-    except Exception:
-        numeric_items = []
+
+def _build_ocr_result(session: dict, page_number: int, img_bytes: bytes, dpi: int) -> dict:
+    """قراءة الصفحة من مسار الاستخراج نفسه الذي يُبنى منه السجل.
+
+    صورة المعاينة تبقى لما تُظهره الشاشة (قص، دوران، تباين)، لكن النص والعلامات
+    تأتي من extract_pdf_text_with_quality على الصفحة وحدها: وإلا عُلِّمت للمراجع
+    خانات من قراءةٍ أخرى غير القراءة التي ستُحفظ. الصورة المرفوعة لا تُقرأ هنا.
+    """
+    try:
+        page_pdf = _single_page_pdf(session["file_bytes"], page_number)
+        extracted, diagnostics = extract_pdf_text_with_quality(page_pdf)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="تعذر تشغيل OCR العربي المحلي لهذه الصورة.") from exc
+    recognized = re.sub(r"^\[صفحة 1\]\n", "", extracted or "")
+    confidence = dict((diagnostics.get("ocr_confidence") or {}).get(1) or {})
+    image_size = confidence.pop("_image_size", None)
+    confidence.pop("_scale", None)
+    confidence.pop("_digit_boxes", None)
+    numeric_items = [it for it in (diagnostics.get("numeric_items") or []) if it.get("page") == 1]
+    ocr_ran = 1 in (diagnostics.get("ocr_pages") or []) or bool(confidence)
     result = {"source": session["filename"], "page": page_number,
               "dpi": dpi, "text": recognized, "characters": len(recognized.strip()),
-              "confidence": confidence, "confidence_gate_passed": _ocr_confidence_acceptable(confidence),
+              "confidence": confidence,
+              "confidence_gate_passed": _ocr_confidence_acceptable(confidence) if ocr_ran else bool(recognized.strip()),
               "numeric_check": {"count": len(numeric_items),
                                 "disagree": sum(1 for it in numeric_items if not it.get("agree"))},
               "review_required": True}
-    result["marked_cells"] = _count_table_marks(recognized)
-    result["color"] = _ocr_result_color(result)
+    result["marked_cells"] = (int(confidence.get("table_marked_cells") or 0)
+                              or _count_table_marks(recognized))
+    # مواضع الخانات المعلَّمة ببكسلات الصورة التي قُرئت، ليرسمها العرض فوق الصفحة
+    result["marked_boxes"] = confidence.get("table_marked_boxes") or []
+    # مقاس الصورة التي قُرئت فعلًا، ليرسم العرض المستطيلات في مكانها على أي صورة
+    result["image_size"] = image_size
+    if not ocr_ran and recognized.strip():
+        result["color"] = "green"     # نص أصلي من الملف، لا قراءة تحتاج مراجعة
+    else:
+        result["color"] = _ocr_result_color(result)
     if result["marked_cells"]:
         # خانة معلّمة واحدة تكفي: الصفحة صفراء حتى يقرأها إنسان، ولو كانت الثقة عالية
         result["color"] = "yellow"
@@ -334,66 +361,6 @@ async def set_pdf_review_decision(session_id: str, page_number: int, request: Re
             "decision": decision, "characters": len(text.strip()),
             "bound_to_original": True}
 
-def _ollama_api_endpoint(path: str) -> str:
-    parsed = urlparse(OLLAMA_CHAT_URL)
-    return f"{parsed.scheme}://{parsed.netloc}/api/{path.lstrip('/')}"
-
-def _model_declares_vision(details: dict) -> bool:
-    capabilities = details.get("capabilities") if isinstance(details, dict) else None
-    return isinstance(capabilities, list) and any(str(x).lower() == "vision" for x in capabilities)
-
-async def _local_vision_capability() -> dict:
-    try:
-        async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(8.0, connect=3.0),
-                                     follow_redirects=False) as client:
-            response = await client.post(_ollama_api_endpoint("show"), json={"model": OLLAMA_MODEL})
-            response.raise_for_status()
-            details = response.json()
-        supported = _model_declares_vision(details)
-        return {"model": OLLAMA_MODEL, "checked": True, "supported": supported,
-                "reason": "يدعم النموذج إدخال الصور بحسب /api/show المحلي." if supported else
-                          "لم يعلن النموذج دعم الصور؛ لن تُرسل إليه صورة الصفحة."}
-    except Exception:
-        return {"model": OLLAMA_MODEL, "checked": False, "supported": False,
-                "reason": "تعذر التحقق من دعم الصور لدى Ollama المحلي؛ لن تُرسل صورة إلى النموذج."}
-
-@app.get("/api/pdf-review/vision-capability")
-async def pdf_review_vision_capability():
-    return await _local_vision_capability()
-
-@app.post("/api/pdf-review/sessions/{session_id}/pages/{page_number}/vision")
-async def pdf_review_vision_read(session_id: str, page_number: int,
-                                 image: UploadFile = File(...), request: Request = None):
-    owner = request.headers.get("X-Vault-Token", "") if request else ""
-    session = _get_pdf_review_session(session_id, owner)
-    if page_number < 1 or page_number > session["scan"]["total_pages"]:
-        raise HTTPException(status_code=404, detail="رقم الصفحة غير موجود في ملف PDF.")
-    capability = await _local_vision_capability()
-    if not capability["supported"]:
-        raise HTTPException(status_code=409, detail=capability["reason"])
-    data = await read_upload(image)
-    if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) > 20 * 1024 * 1024:
-        raise HTTPException(status_code=415, detail="أرسل صورة PNG محلية للصفحة لا يتجاوز حجمها 20 ميجابايت.")
-    encoded = __import__("base64").b64encode(data).decode("ascii")
-    prompt = (f"انقل النص الظاهر في صورة الصفحة {page_number} حرفيًا فقط. لا تلخص ولا تصحح ولا تستنتج. "
-              "ضع [غير مقروء] مكان أي كلمة لا يمكن تمييزها، ولا تخترع أحرفًا.")
-    try:
-        async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(180.0, connect=5.0),
-                                     follow_redirects=False) as client:
-            result = await local_ollama_post(client, OLLAMA_CHAT_URL, json={
-                "model": OLLAMA_MODEL,
-                "messages": [{"role": "user", "content": prompt, "images": [encoded]}],
-                "options": {"temperature": 0, "num_ctx": min(NUM_CTX, 8192), "num_predict": 1800},
-            })
-        text = (result.get("message", {}).get("content") or "").strip()
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="تعذر إكمال القراءة البصرية عبر النموذج المحلي؛ استخدم OCR أو التصحيح اليدوي.") from exc
-    session["ocr_results"][page_number] = {"text": text, "method": "local_vision",
-        "source": session["filename"], "page": page_number, "review_required": True}
-    return {"source": session["filename"], "page": page_number, "text": text,
-            "method": "local_vision", "review_required": True,
-            "notice": "الناتج مقترح آلي؛ لم يُعتمد ولم يُدمج في التحليل."}
-
 # Excel وPowerPoint كانا يُرفضان عند الرفع قبل أن يصل أي OCR: الملفات التي سمّاها
 # المستخدم أربعة أنواع، والمراجعة تحتاج أن تُقرأ كلها.
 OFFICE_TABLE_EXTS = {".xlsx", ".xlsm", ".pptx"}
@@ -499,7 +466,14 @@ def extract_text_with_ocr(file_bytes: bytes, filename: str, *, inspection_case: 
                          and 5000 < i.file_size < 15 * 1024 * 1024][:20]
                 for info in media:
                     try:
-                        img_texts.append(_ocr_image(z.read(info)))
+                        # الصورة داخل مستند Word تُقرأ قراءتين كما تُقرأ صفحة PDF: القراءة
+                        # الواحدة تُخرج ١٢٥ «١7١» و٢٠١٨ «7018»، وهو رقم خاطئ لا نقص قراءة
+                        img_bytes = z.read(info)
+                        recognized, img_confidence = _ocr_image_with_confidence(img_bytes)
+                        img_confidence.pop("_scale", None)
+                        recognized, _img_numeric = numeric_audit.second_pass_image(
+                            img_bytes, 0, recognized, img_confidence.pop("_digit_boxes", []))
+                        img_texts.append(recognized)
                     except HTTPException as e:
                         ocr_error = e
                         break
