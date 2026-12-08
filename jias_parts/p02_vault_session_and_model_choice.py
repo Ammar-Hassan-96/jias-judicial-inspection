@@ -79,7 +79,12 @@ def _safe(fn):
     except Exception: pass
 
 # ---- حالة المحرك المحلي الحقيقية (يعمل؟ النموذج متسطب؟) بدل افتراض أنه جاهز ----
-_AI_BUNDLE_DIRS = (os.path.join(BASE_DIR, "ollama"), os.path.join(BASE_DIR, "offline_ai", "ollama"))
+# المحرك المحلي: ملفات البرنامج أولًا (offline_ai كما في run.bat) ثم بجوار JIAS.exe.
+_AI_BUNDLE_DIRS = tuple(
+    os.path.join(base, *parts)
+    for base in jias_paths.resource_dirs()
+    for parts in (("offline_ai", "ollama"), ("ollama",))
+)
 
 
 def ai_bundle_present() -> bool:
@@ -165,4 +170,3 @@ async def model_auto(request: Request):
     except Exception:
         raise HTTPException(503, "تعذر الفحص: تأكد أن Ollama يعمل على هذا الجهاز وأن النموذج مثبّت.")
     return await model_status()
-
