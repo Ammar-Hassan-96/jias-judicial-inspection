@@ -31,6 +31,7 @@ import zipfile
 import io
 import math
 import os
+import jias_paths
 import lan_access
 import re
 import json
@@ -45,10 +46,11 @@ app = FastAPI(title="المرجع في التفتيش القضائي - Backend")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # Keep mutable data OUTSIDE the application folder so updating code never overwrites work.
-# A user may explicitly supply JIAS_DATA_DIR to choose a fixed encrypted drive location.
-_DEFAULT_APPDATA = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
-DATA_DIR = os.path.abspath(os.environ.get("JIAS_DATA_DIR") or os.path.join(_DEFAULT_APPDATA, "JIAS", "vault"))
-os.makedirs(DATA_DIR, exist_ok=True)
+# The rule lives in ONE place (jias_paths) so run.bat, the built JIAS.exe and the vault tools
+# cannot disagree about where the vault is: a machine with a D: drive keeps using
+# D:\JIAS\vault, and the rest use the user's local AppData. JIAS_DATA_DIR still overrides.
+APP_DIR = jias_paths.app_dir()          # folder with JIAS.exe (Tesseract-OCR, voice_engine, ollama)
+DATA_DIR = jias_paths.data_dir()
 DB_NAME = os.path.join(DATA_DIR, "database.db")
 
 # Support/diagnostics: errors (never request contents or client text) go to a local log file in the vault folder.
@@ -70,7 +72,7 @@ async def _unhandled_error(request: Request, exc: Exception):
     where = f"{os.path.basename(tb[0].filename)}:{tb[0].lineno}" if tb else "?"
     _ERR_LOG.error("%s on %s %s at %s", type(exc).__name__, request.method, request.url.path, where)
     return JSONResponse(status_code=500, content={"detail": "حدث خطأ غير متوقع داخل البرنامج. لم تُفقد بياناتك. أعد المحاولة، وإن تكرر أرسل ملف jias-errors.log من مجلد الخزنة للدعم."})
-_OLD_DB_NAME = os.path.join(BASE_DIR, "database.db")
+_OLD_DB_NAME = os.path.join(APP_DIR, "database.db")
 if os.path.isfile(_OLD_DB_NAME) and not os.path.isfile(DB_NAME):
     print("[IMPORTANT] Previous database.db detected beside the app. It has NOT been migrated or deleted.")
     print("[IMPORTANT] Back it up and request a reviewed migration before entering new data.")
@@ -114,4 +116,3 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
