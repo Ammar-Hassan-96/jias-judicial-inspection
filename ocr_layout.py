@@ -218,8 +218,11 @@ def table_grid(gray):
             top, bottom = max(0, group[0] - 2), min(h, group[-1] + 3)
             band = ink[top:bottom]
             band_h = max(1, band.shape[0])
-            vertical = _line_mask(band, max(10, int(band_h * 0.5)), axis=1)
-            xs = _cluster_positions(vertical.sum(axis=0) / float(band_h), threshold=0.5)
+            # الأعمدة تُقاس بتغطية العمود للحبر، لا بطول خط متصل: في مسح حقيقي تنكسر
+            # خطوط الأعمدة عند كل خط صف، فلا يبقى متصلًا إلا الإطار الخارجي، فتخرج
+            # الطاولة ثلاثة أعمدة وهمية بعرض الصفحة وكل نصها في خلية واحدة.
+            cover = band.mean(axis=0)
+            xs = _cluster_positions(cover, threshold=0.5)
             if len(xs) >= 2 and (best is None or len(group) > len(best[1])):
                 best = (xs, group)
         if best is not None:
@@ -227,7 +230,19 @@ def table_grid(gray):
     if best is None:
         return None, None
     xs, group = best
-    return ([int(round(x / scale)) for x in xs], [int(round(y / scale)) for y in group])
+    xs = [int(round(x / scale)) for x in xs]
+    ys = [int(round(y / scale)) for y in group]
+    if len(xs) >= 4:
+        # الإطار المزدوج يرسم خطين متقاربين؛ ليسا عمودًا فارغًا في الطاولة
+        min_col = max(8, int((xs[-1] - xs[0]) * 0.04))
+        trimmed = [xs[0]]
+        for x in xs[1:]:
+            if x - trimmed[-1] >= min_col:
+                trimmed.append(x)
+            else:
+                trimmed[-1] = x          # يُبقى الخط الداخلي من الزوج
+        xs = trimmed
+    return xs, ys
 
 
 def gutter_split(gray, min_frac=0.06):
@@ -381,20 +396,101 @@ def table_nogrid(boxes, page_w):
     return rows
 
 
-def build_blocks(gray, boxes, refine=None):
+def _snap_box_to_rules(gray, box, max_frac=0.30):
+    """يضيّق مستطيل خانة طرفية إلى ما بين قاعدتها والحد الداخلي للجدول.
+
+    الجدول محاط بإطار مزدوج، فحدّه الخارجي يبعد عن قاعدة العمود الطرفي عشرات
+    البكسلات؛ بلا هذا القصّ يرسم العرض مستطيلًا في الهامش الأبيض خارج الجدول
+    فيقرأه المراجع إشارة إلى لا شيء. يُؤخذ أبعد خط حبر ممتد داخل النافذة، لا
+    أقربها، لأن أقربها هو الإطار نفسه.
+    """
+    x0, y0, x1, y1 = [int(v) for v in box]
+    if x1 - x0 < 16 or y1 - y0 < 8:
+        return box
+    band = gray[y0:y1, :] < 160
+    if band.size == 0:
+        return box
+    frac = band.mean(axis=0)
+    limit = max(8, int((x1 - x0) * max_frac))
+    left_rule = None
+    for x in range(x0, min(x1, x0 + limit)):
+        if frac[x] > 0.6:
+            left_rule = x            # أبعد خط إلى الداخل، لا أقربه
+    right_rule = None
+    for x in range(max(x0, x1 - limit), x1):
+        if frac[x] > 0.6:
+            right_rule = x if right_rule is None else right_rule
+    new_x0 = (left_rule + 1) if left_rule is not None else x0
+    new_x1 = right_rule if right_rule is not None else x1
+    if new_x1 - new_x0 < 12:
+        return box
+    return [new_x0, y0, new_x1, y1]
+
+def build_blocks(gray, boxes, refine=None, cell_reader=None):
     """Blocks of a page. refine(gray, rows, xs, ys) is an optional second reading of the
-    table's numeric cells; the table is still built when it fails or returns nothing."""
+    table's numeric cells; the table is still built when it fails or returns nothing.
+
+    cell_reader(row, column, box, text) -> (new_text, source) runs after refine, on the
+    cell rectangle in image pixels, so a number can be replaced by one read from the
+    page's own text layer at the same place without moving it to another cell."""
     xs, ys = table_grid(gray)
     blocks = []
     if xs:
         rows = table_from_boxes(boxes, xs, ys)
+        # صف بلا كلمة واحدة ليس صفًا في الطاولة: بقاؤه يزيح كل رقم عن موضوعه، فيُقرأ
+        # رقم صفحة صفٍّ بجانب موضوع الصف الذي قبله. يُدمج في الصف التالي بحدوده.
+        if len(rows) > 1:
+            keep = [i for i, r in enumerate(rows) if any((c or "").strip() for c in r)]
+            if keep and len(keep) < len(rows):
+                rows = [rows[i] for i in keep]
+                ys = [ys[i] for i in keep] + [ys[-1]]
         if rows and refine is not None:
             try:
                 rows = refine(gray, rows, xs, ys) or rows
             except Exception:
                 pass
+        sources = []
+        if rows and cell_reader is not None:
+            ncols = len(xs) - 1
+            for ri in range(len(rows)):
+                if ri + 1 >= len(ys):
+                    break
+                for ci in range(len(rows[ri])):
+                    gcol = ncols - 1 - ci        # القراءة عربية: العمود الأول يمينًا
+                    if gcol < 0 or gcol + 1 >= len(xs):
+                        continue
+                    box = [int(xs[gcol]), int(ys[ri]), int(xs[gcol + 1]), int(ys[ri + 1])]
+                    try:
+                        new_text, source = cell_reader(ri, ci, box, rows[ri][ci])
+                    except Exception:
+                        continue
+                    if new_text is not None and new_text != rows[ri][ci]:
+                        rows[ri][ci] = new_text
+                    if source:
+                        sources.append([ri, ci, source])
         if rows:
-            blocks.append({"type": "table", "rows": rows})
+            block = {"type": "table", "rows": rows}
+            if sources:
+                block["cell_sources"] = sources
+            marked = list(getattr(rows, "marked", ()) or ())
+            if marked:
+                block["marked"] = [list(m) for m in marked]
+                # مستطيل الخلية ببكسلات الصورة، ليرسمه العرض فوق الصفحة نفسها:
+                # رقم الصف والعمود وحدهما يجعل المراجع يفتش عن الخانة بيده
+                ncols = len(xs) - 1
+                boxes = []
+                for r, c in marked:
+                    if r + 1 >= len(ys) or c >= ncols:
+                        continue
+                    gcol = ncols - 1 - c        # القراءة عربية: العمود الأول يمينًا
+                    cell = [int(xs[gcol]), int(ys[r]), int(xs[gcol + 1]), int(ys[r + 1])]
+                    if gcol in (0, ncols - 1):
+                        # العمودان الطرفيان وحدهما يلمسان الإطار المزدوج
+                        cell = _snap_box_to_rules(gray, cell)
+                    boxes.append(cell)
+                if boxes:
+                    block["marked_boxes"] = boxes
+            blocks.append(block)
             return blocks
     gutters = gutter_split(gray)
     lines = reading_order(boxes, gutters=gutters)
