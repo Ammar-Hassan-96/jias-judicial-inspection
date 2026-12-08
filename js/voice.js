@@ -46,7 +46,7 @@
         return b64(encodeWav(rendered.getChannelData(0), rate));
     }
 
-    async function start(onDone, onState) {
+    async function start(onDone, onState, maxSeconds) {
         if (rec) return;
         let stream;
         try {
@@ -60,7 +60,9 @@
         src.connect(proc); proc.connect(ctx.destination);
         rec = { ctx, proc, src, stream, chunks, started: Date.now() };
         onState && onState(true);
-        rec.timer = setTimeout(() => stop(onDone, onState), MAX_SECONDS * 1000);
+        // حد المدة يأتي من المستدعي: البحث الصوتي 30 ثانية، والإملاء 60 (جملة كاملة).
+        const limit = Math.max(5, Math.min(120, Number(maxSeconds) || MAX_SECONDS));
+        rec.timer = setTimeout(() => stop(onDone, onState), limit * 1000);
     }
 
     async function stop(onDone, onState) {
