@@ -199,6 +199,16 @@ async def judicial_assistant(request: Request):
             "COALESCE(search_blob,'') FROM reference_docs WHERE is_active=1 AND is_approved=1 AND "
             + reference_quality.sql_not_citable() + " ORDER BY id DESC LIMIT 400").fetchall()
         lib_rows = _with_derived_text(lib_rows, _derived_texts(conn))
+        # ملف لم ينته قراءة نصه بعد لا يدخل البحث. كان ذلك يحدث في صمت فيظن المستخدم أن الملف غير موجود؛
+        # يُقال الآن صراحةً، والبطاقة نفسها تعرض حالة القراءة.
+        try:
+            _reading = conn.execute(
+                "SELECT COUNT(*) FROM reference_derived_text WHERE status IN ('pending','retry')").fetchone()
+        except Exception:
+            _reading = None
+        if _reading and int(_reading[0] or 0):
+            notes.append(f"{int(_reading[0])} ملف في المكتبة قيد قراءة نصه الآن، فلم يدخل هذا البحث؛ "
+                         "سيظهر في الأجوبة بعد انتهاء قراءته.")
         # السؤال عن مادة بعينها: نص المادة نفسها أولًا، قبل أي ترتيب أو تقطيع.
         article_number = _as.retrieval.article_number(question)
         article_passages = []
