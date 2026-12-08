@@ -12,6 +12,8 @@ PARTS = [
     "p05_references_and_stats_database",
     "p06_ocr_and_pdf_reading",
     "p07_pdf_review_and_monthly_stats",
+    "p20_pdf_text_layer",
+    "p14_pdf_review_vision",
     "p08_promotion_reports",
     "p09_correspondence",
     "p10_legal_library_a",
