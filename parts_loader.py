@@ -25,6 +25,8 @@ def load(parts, parts_dir, namespace):
         try:
             exec(compile(source, path, "exec"), namespace)
         except Exception as exc:  # جزء تالف لا يُسقط الباقي
+            if type(exc).__name__ == "ConfigRefused":  # إعداد يخالف وعد العزل: يُوقف الإقلاع
+                raise
             errors[name] = "خطأ عند التحميل (%s): %s" % (type(exc).__name__, exc)
     if errors:
         print("=" * 70)
