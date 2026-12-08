@@ -20,7 +20,11 @@ STEPS = """حزمة الصوت العربية — تُثبَّت مرة واحد
 =========================================
 
 هذه الحزمة منفصلة عن تحديثات البرنامج. تُفك داخل مجلد البرنامج نفسه
-(نفس المكان الذي فيه run.bat)، ثم يُشغَّل Setup_Voice_Arabic.cmd مرة واحدة.
+(نفس المكان الذي فيه run.bat)، فيظهر مجلد voice_engine جواره، ثم يُشغَّل
+Setup_Voice_Arabic.cmd مرة واحدة.
+
+محتوى الحزمة: whisper-cli.exe ومعه ملفات dll، ونموذج ggml للعربية، وعيّنة
+اختبار قصيرة. لا تحتاج بايثون ولا إنترنت ولا أي تثبيت على الجهاز.
 
 بعد التثبيت يعمل البحث الصوتي بلا إنترنت، ولا يخرج أي صوت من الجهاز.
 
@@ -41,6 +45,10 @@ def build_engine_bundle():
             for name in files:
                 full = os.path.join(base, name)
                 z.write(full, os.path.relpath(full, ROOT))
+        # عيّنة قصيرة داخل الحزمة: Setup_Voice_Arabic.cmd يشغّل عليها اختباره، فلا يعتمد على ملف خارجها.
+        sample = os.path.join(ROOT, "qa_fixtures", "voice", "08.wav")
+        if os.path.exists(sample):
+            z.write(sample, os.path.join("voice_engine", "selftest.wav"))
         if os.path.exists(os.path.join(ROOT, SETUP)):
             z.write(os.path.join(ROOT, SETUP), SETUP)
         z.writestr(README, STEPS)
