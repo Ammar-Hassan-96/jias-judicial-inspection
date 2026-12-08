@@ -12,14 +12,14 @@ import subprocess
 import sys
 import urllib.request
 
+import jias_paths
+
 OLLAMA_URL = "http://127.0.0.1:11434/api/tags"
 
 
 def _base_dir() -> str:
-    """مجلد ملف التشغيل نفسه (بجواره Tesseract وOllama)."""
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.abspath(__file__))
+    """مجلد ملف التشغيل نفسه (بجواره Tesseract وOllama وvoice_engine)."""
+    return jias_paths.app_dir()
 
 
 def _add_to_path(folder: str) -> None:
@@ -48,8 +48,14 @@ def _ollama_running() -> bool:
 
 
 def _prepare_ollama(base: str) -> None:
-    exe = os.path.join(base, "ollama", "ollama.exe")
-    if not os.path.exists(exe):
+    # نفس ترتيب run.bat: الحزمة التي تعمل بلا إنترنت أولًا، ثم مجلد ollama العادي.
+    exe = ""
+    for parts in (("offline_ai", "ollama", "ollama.exe"), ("ollama", "ollama.exe")):
+        candidate = os.path.join(base, *parts)
+        if os.path.exists(candidate):
+            exe = candidate
+            break
+    if not exe:
         return
     folder = os.path.dirname(exe)
     os.environ.setdefault("OLLAMA_MODELS", os.path.join(folder, "models"))
@@ -72,6 +78,11 @@ def main() -> None:
     base = _base_dir()
     _prepare_tesseract(base)
     _prepare_ollama(base)
+    # فحص النسخة المبنية: يقول ما ينقص داخل JIAS.exe أو بجواره، ويفشل إن نقص شيء لازم.
+    # يُستدعى من build_exe.bat بعد البناء، فلا تُسلَّم نسخة ناقصة المكتبات.
+    if "--self-check" in sys.argv[1:]:
+        import build_self_check
+        sys.exit(build_self_check.run())
     # تجربة الصوت والمساعد من داخل الملف الواحد: لا Python بجوار الملف، فالفحص
     # الذي يعتمد على تشغيل سكربت Python لا يعمل عند العميل. نفس الفحص هنا.
     if "--voice-check" in sys.argv[1:]:
