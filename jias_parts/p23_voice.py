@@ -2,10 +2,12 @@
 # الصوت يصل من المتصفح كـ WAV 16kHz أحادي (يُسجَّل في المتصفح نفسه، فلا حاجة إلى ffmpeg).
 # الموديل يُحمَّل عند أول استخدام، ويُفرَّغ من الذاكرة بعد فترة خمول، حتى يعمل على جهاز
 # فيه OCR والمساعد أيضًا. لا شيء يُعدَّل من الصوت: الأمر يُعرض على المستخدم أولًا.
+import array
 import base64
 import io
 import os
 import shutil
+import re
 import subprocess
 import tempfile
 import wave
@@ -16,6 +18,11 @@ VOICE_MAX_SECONDS = 30          # مقطع أطول من هذا يُرفض: ال
 VOICE_DICTATE_MAX_SECONDS = 60  # الإملاء جملة كاملة داخل خانة، فيُسمح بمقطع أطول من أمر البحث
 VOICE_IDLE_UNLOAD_SECONDS = 120  # بعدها يُفرَّغ الموديل من الذاكرة
 VOICE_SAMPLE_RATE = 16000
+# لا نثق بالمحرك وحده في «لا يوجد كلام»: نقيس الصوت نفسه قبل تشغيله.
+# 32768 هو أعلى مستوى في 16 بت؛ وما دون 300 ضجيج خلفية لا كلام.
+VOICE_SILENCE_PEAK = 300
+VOICE_SILENCE_FRACTION = 0.02
+_FILE_ECHO = re.compile(r"\.(?:docx?|pdf|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|zip)\b", re.I)
 
 # محرك خارجي جاهز (whisper.cpp): ملف تنفيذي ونموذج ggml في مجلد voice_engine.
 # لا يحتاج أي حزمة بايثون ولا أي بناء على جهاز المستخدم، ولهذا هو المسار المفضّل:
@@ -61,7 +68,7 @@ def voice_engine_name():
     return ""
 
 
-def _transcribe_with_cli(exe, model_path, frames, rate, prompt):
+def _transcribe_with_cli(exe, model_path, frames, rate, prompt=""):
     """يشغّل whisper.cpp كعملية مستقلة: تُحمَّل عند الطلب وتخرج من الذاكرة بمجرد انتهائها."""
     threads = max(1, min(4, os.cpu_count() or 2))
     work = tempfile.mkdtemp(prefix="jias-voice-")
@@ -72,21 +79,60 @@ def _transcribe_with_cli(exe, model_path, frames, rate, prompt):
             out.setsampwidth(2)
             out.setframerate(rate)
             out.writeframes(frames)
+        # بلا أي حرف عربي في سطر الأوامر: main() في ويندوز يستقبل argv بصفحة ترميز ANSI،
+        # فكان البرومبت العربي يصل «؟؟؟؟؟.docx» ويعيده النموذج في خرجه عند الصمت.
+        # ولهذا لا نمرّر --prompt إطلاقًا، ونأخذ النص من ملف -otxt بترميز UTF-8 صارم.
         cmd = [exe, "-m", model_path, "-f", wav_path, "-l", "ar", "-t", str(threads),
-               "-bs", "5", "-nt", "-np"]
-        if prompt:
-            cmd += ["--prompt", prompt]
+               "-bs", "5", "-nt", "-np", "-otxt", "-sns", "-nth", "0.8"]
         kwargs = {}
         if os.name == "nt":
             kwargs["creationflags"] = 0x08000000        # بلا نافذة سوداء تظهر وتختفي
         proc = subprocess.run(cmd, capture_output=True, timeout=180, **kwargs)
-        text = (proc.stdout or b"").decode("utf-8", "replace")
+        out_path = os.path.splitext(wav_path)[0] + ".txt"
+        text = ""
+        if os.path.isfile(out_path):
+            with open(out_path, "r", encoding="utf-8", errors="strict") as fh:
+                text = fh.read()
+        elif proc.stdout:
+            text = proc.stdout.decode("utf-8", errors="strict")
         if proc.returncode != 0 and not text.strip():
             err = (proc.stderr or b"").decode("utf-8", "replace").strip()[-300:]
             raise RuntimeError("whisper-cli: %s" % err)
         return " ".join(line.strip() for line in text.splitlines() if line.strip()).strip()
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def pcm_levels(frames: bytes) -> dict:
+    """مستوى الصوت الفعلي: القمة، ومتوسط المربعات، ونسبة العينات المسموعة."""
+    samples = array.array("h")
+    samples.frombytes(frames[:len(frames) - (len(frames) % 2)])
+    if not samples:
+        return {"peak": 0, "rms": 0.0, "loud_fraction": 0.0}
+    peak = max(max(samples), -min(samples))
+    subset = samples[::4]
+    rms = (sum(float(v) * v for v in subset) / max(1, len(subset))) ** 0.5
+    gate = max(peak * 0.10, VOICE_SILENCE_PEAK)
+    loud = sum(1 for v in subset if abs(v) >= gate)
+    return {"peak": int(peak), "rms": round(rms, 1),
+            "loud_fraction": round(loud / max(1, len(subset)), 3)}
+
+
+def looks_like_silence(levels: dict) -> bool:
+    return levels["peak"] < VOICE_SILENCE_PEAK or levels["loud_fraction"] < VOICE_SILENCE_FRACTION
+
+
+_AR_LETTERS = re.compile(r"[\u0621-\u064a\u066e-\u06d3]")
+
+
+def looks_like_echo_or_noise(text: str) -> bool:
+    """خرج ليس كلامًا: اسم ملف (صدى برومبت المكتبة)، أو رموز بدل حروف، أو لا حروف عربية."""
+    t = (text or "").strip()
+    if not t:
+        return True
+    if _FILE_ECHO.search(t):          # «الفحص الفني.docx» ليس كلامًا قاله، بل اسم ملف من المكتبة
+        return True
+    return len(_AR_LETTERS.findall(t)) < 3
 
 
 def voice_model_dir():
@@ -227,12 +273,15 @@ async def voice_transcribe(request: Request):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=422, detail="تعذر قراءة التسجيل.") from exc
-    prompt = "، ".join(voice_vocabulary())
+    levels = pcm_levels(frames)
+    if looks_like_silence(levels):
+        raise HTTPException(status_code=422,
+                            detail="لم أسمع كلامًا واضحًا. أعد التسجيل بصوت أوضح، ولم يُكتب شيء.")
     exe, model_file = voice_cli()
     t0 = time.time()
     try:
         if exe:
-            transcript = _transcribe_with_cli(exe, model_file, frames, rate, prompt)
+            transcript = _transcribe_with_cli(exe, model_file, frames, rate)
             _voice_state["name"] = voice_engine_name()
             _voice_state["loads"] += 1
         else:
@@ -245,7 +294,7 @@ async def voice_transcribe(request: Request):
                     raise HTTPException(status_code=503, detail="تعذر تحميل نموذج الصوت.") from exc
             segments, _info = _voice_state["model"].transcribe(
                 io.BytesIO(raw), language="ar", beam_size=5, vad_filter=True,
-                initial_prompt=prompt, condition_on_previous_text=False)
+                initial_prompt="، ".join(voice_vocabulary()), condition_on_previous_text=False)
             transcript = " ".join(s.text.strip() for s in segments).strip()
     except HTTPException:
         raise
@@ -254,6 +303,9 @@ async def voice_transcribe(request: Request):
         raise HTTPException(status_code=500, detail="تعذر تفريغ التسجيل.") from exc
     _voice_state["last_used"] = time.time()
     _voice_state["last_seconds"] = round(time.time() - t0, 2)
+    if looks_like_echo_or_noise(transcript):
+        raise HTTPException(status_code=422,
+                            detail="لم أسمع كلامًا واضحًا. أعد التسجيل بصوت أوضح، ولم يُكتب شيء.")
     if mode == "dictate":
         # الإملاء لا يُفسَّر كأمر ولا تُصحَّح مصطلحاته: ما سُمع يُكتب كما سُمع،
         # وأوامر الإضافة والتعديل مكانها لوحة المساعد وحدها.

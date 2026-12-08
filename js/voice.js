@@ -220,7 +220,10 @@
                 .then(({ ok, d }) => {
                     if (!ok) return false;              // الخزنة مقفلة: نجرب لاحقًا، ولا نعرض سببًا مضللًا
                     stopped = true;
-                    if (d.available) { paintEnabled(); show(""); return true; }
+                    if (d.available) {
+                        // اسم المحرك والنموذج معًا: بدونه لا يمكن لأحد أن يعرف أي نموذج يعمل فعلًا.
+                        paintEnabled(); show(d.engine ? "المحرك: " + d.engine : ""); return true;
+                    }
                     paintDisabled(d.reason);
                     return true;
                 })
