@@ -93,8 +93,29 @@ class ShortPageGateTest(unittest.TestCase):
             {"mean_confidence": 0.0, "confident_word_ratio": 0.0, "word_count": 0,
              "dark_ratio": 0.0167, "ink_coverage": 0.0}))
 
-    def test_long_page_still_needs_ratio(self):
-        # صفحة طويلة بنسبة 0.7 تبقى مردودة
+    def test_long_page_with_few_confident_words_needs_ratio(self):
+        # 60 كلمة بنسبة 0.7: أقل من مئة كلمة واثقة، فالنسبة تحكم وترفض
         self.assertFalse(main._ocr_confidence_acceptable(
-            {"mean_confidence": 80.0, "confident_word_ratio": 0.7, "word_count": 200,
+            {"mean_confidence": 80.0, "confident_word_ratio": 0.7, "word_count": 60,
+             "dark_ratio": 0.05, "ink_coverage": 0.5}))
+
+
+class LongPageGateTest(unittest.TestCase):
+    """صفحة طويلة بكلمات واثقة كثيرة تُقرأ ولو أسقطت كلمات رديئة نسبتها."""
+
+    def test_toc_page_passes(self):
+        # صفحة 6 (فهرس): 164 كلمة، نسبة 0.793، ثقة 74.7
+        self.assertTrue(main._ocr_confidence_acceptable(
+            {"mean_confidence": 74.7, "confident_word_ratio": 0.793, "word_count": 164,
+             "dark_ratio": 0.1285, "ink_coverage": 0.203}))
+
+    def test_few_confident_words_still_fail(self):
+        # 60 كلمة ونسبة 0.7: أقل من مئة كلمة واثقة
+        self.assertFalse(main._ocr_confidence_acceptable(
+            {"mean_confidence": 80.0, "confident_word_ratio": 0.7, "word_count": 60,
+             "dark_ratio": 0.05, "ink_coverage": 0.5}))
+
+    def test_many_words_but_low_confidence_fail(self):
+        self.assertFalse(main._ocr_confidence_acceptable(
+            {"mean_confidence": 69.0, "confident_word_ratio": 0.9, "word_count": 300,
              "dark_ratio": 0.05, "ink_coverage": 0.5}))
