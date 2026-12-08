@@ -98,9 +98,13 @@ def limit_text(mb):
     return f"{mb} ميجابايت"
 MAX_INSPECTION_CHARS = int(os.environ.get("MAX_INSPECTION_CHARS", "6500"))          # max model input; user is warned of truncation
 # No cloud endpoint is permitted in this test build, even if a proxy/system variable is set.
+class ConfigRefused(RuntimeError):
+    """إعداد يخالف وعد «لا شيء يخرج من الجهاز»: لا يُستكمل الإقلاع به، وparts_loader يرفعه."""
+
+
 _ollama_url = urlparse(OLLAMA_CHAT_URL)
 if _ollama_url.scheme != "http" or _ollama_url.hostname not in ("127.0.0.1", "localhost", "::1"):
-    raise RuntimeError("OLLAMA_URL must point to local Ollama on 127.0.0.1 or localhost.")
+    raise ConfigRefused("OLLAMA_URL must point to local Ollama on 127.0.0.1 or localhost.")
 
 # الواجهة تُقدَّم من نفس السيرفر (نفس الأصل) فلا حاجة لفتح CORS للجميع
 ALLOWED_ORIGINS = [
