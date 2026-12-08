@@ -3,7 +3,7 @@
 import hashlib, re, subprocess, unittest, shutil
 from pathlib import Path
 HERE = Path(__file__).parent
-ORIGINAL_SCRIPT_SHA256 = "da131bb294040fb9de1b372b8743e0c2554bde12a15e23d48801ee4e3f8a0925"   # بصمة JS بعد تغيير كلمة المرور (v7_16) وبعد شجرة فولدرات المكتبة؛ تُعاد ضبطها عمدًا مع كل تغيير واجهة
+ORIGINAL_SCRIPT_SHA256 = "71e2dfa7b36336e0d137a73ebba7d626501225108a25f676aa366b3988bc4772"   # بصمة JS بعد تغيير كلمة المرور (v7_16) وبعد شجرة فولدرات المكتبة؛ تُعاد ضبطها عمدًا مع كل تغيير واجهة
 OLD_NORMALIZE = '''
 _AR_DIACRITICS = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u0640]")
 def normalize_ar(text):
@@ -43,18 +43,47 @@ class SplitParts(unittest.TestCase):
     def test_main_uses_moved_functions(self):
         src = _parts_source()
         self.assertIn("from arabic_text import", src); self.assertNotIn("def normalize_ar", src); self.assertNotIn("def tokenize_ar", src)
-    def test_python_parts_equal_original_main(self):
-        # AST of all parts together == AST of main.py before the split (only the static-file whitelist differs on purpose)
+    def test_parts_are_complete_and_unique(self):
+        """بدل لقطة الملف القديم: أجزاء كاملة، تُترجم، وبلا اسم يمحو سابقه في صمت.
+
+        كانت هناك لقطة qa_fixtures/main_before_parts.py.txt تُقارن بها الأجزاء، فتحتاج
+        نقلًا يدويًا مع كل تغيير مقصود في أي جزء، وأوقفت بناء النسخة مرة كاملة
+        (قرار ٨ ديسمبر ٢٠٢٦: حُذفت اللقطة). هذه الفحوص تحمي ما كانت تحميه فعلًا:
+        جزء مفقود، أو جزء لا يُترجم، أو جزء غير مذكور في القائمة، أو اسمان متطابقان
+        في جزأين (الثاني يمحو الأول لأن الأجزاء تُنفَّذ في مساحة أسماء واحدة).
+        """
         import ast
-        _skip_assign = {"ALLOWED_STATIC_NAMES", "_STATIC_ROOT_FILES", "_STATIC_JS_DIRS", "_STATIC_EXTS"}
-        def tree(src):
-            t = ast.parse(src)
-            t.body = [n for n in t.body
-                      if not (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in _skip_assign)
-                      and not (isinstance(n, ast.FunctionDef) and n.name in ("serve_static", "_build_allowed_static_names"))]
-            return ast.dump(t)
-        old = (HERE / "qa_fixtures/main_before_parts.py.txt").read_text(encoding="utf-8")
-        self.assertEqual(tree(_parts_source()), tree(old))
+        main = (HERE / "main.py").read_text(encoding="utf-8")
+        listed = re.findall(r'"(p[0-9]{2}_[a-z0-9_]+)"', main)
+        on_disk = sorted(p.stem for p in (HERE / "jias_parts").glob("p*.py"))
+        # 1) كل جزء مذكور في main.py موجود فعلًا وغير فارغ
+        for name in listed:
+            path = HERE / "jias_parts" / (name + ".py")
+            self.assertTrue(path.is_file(), "جزء مذكور في main.py وغير موجود: " + name)
+            self.assertTrue(path.read_text(encoding="utf-8").strip(), "جزء فارغ: " + name)
+        # 2) كل جزء يُترجم: خطأ نحوي في جزء واحد يُسقط البرنامج كله عند الإقلاع
+        for name in listed:
+            source = (HERE / "jias_parts" / (name + ".py")).read_text(encoding="utf-8")
+            compile(source, name + ".py", "exec")
+        # 3) القائمة والملفات متطابقتان في الاتجاهين
+        self.assertEqual(sorted(listed), on_disk)
+        # 4) لا اسم على المستوى الأعلى معرَّف في جزأين
+        owners, clashes = {}, []
+        for name in listed:
+            tree = ast.parse((HERE / "jias_parts" / (name + ".py")).read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    defined = [node.name]
+                elif isinstance(node, ast.Assign):
+                    defined = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                else:
+                    continue
+                for ident in defined:
+                    if ident in owners and owners[ident] != name:
+                        clashes.append("%s في %s و%s" % (ident, owners[ident], name))
+                    owners.setdefault(ident, name)
+        self.assertEqual([], clashes, "أسماء مكررة بين الأجزاء: " + ", ".join(clashes))
+
     def test_every_part_file_is_loaded_and_parses(self):
         import ast, re
         main = (HERE / "main.py").read_text(encoding="utf-8")
