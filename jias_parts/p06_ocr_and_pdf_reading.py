@@ -289,7 +289,9 @@ def _structured_page_text(img, data, layer=None, page_width_pt=None):
         merged_count = 0
         gray = np.array(img.convert("L"))
         try:
-            grid_xs, _grid_ys = ocr_layout.table_grid(gray)
+            grid_xs, grid_ys = ocr_layout.table_grid(gray)
+            if not ocr_layout.grid_explains_page(boxes, grid_xs, grid_ys):
+                grid_xs = []          # إطار لا جدول: تُقرأ الصفحة نصًا، فلا قارئ خانات
         except Exception:
             grid_xs = []
         # صفحة جدول: الأرقام تُقرأ بعد القراءة الثانية للخانات (refine)، فدمج الكلمات
@@ -690,4 +692,3 @@ def _count_table_marks(text: str) -> int:
             if "|" in line:
                 n += line.count("؟")
         return n
-
