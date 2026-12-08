@@ -22,7 +22,7 @@ conn.commit(); conn.close()
 main._backfill_library_index()
 
 with c:
-    tok = c.post("/api/vault/setup-or-verify", json={"password": "Synthetic-Gaps-2026!"}).json()["token"]
+    tok = c.post("/api/vault/setup-or-verify", json={"password": "Synthetic-Pass-2026!"}).json()["token"]
     h = {"X-Vault-Token": tok}
 
     # (أ) السجل القديم أخذ كودًا وخريطة بعد الترقية
