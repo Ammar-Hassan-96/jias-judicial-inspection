@@ -117,51 +117,6 @@ def _prepare_tesseract():
     return pytesseract, Image
 
 
-def _thin_line_clusters(binary, min_run: int, max_thick: int = 8) -> int:
-    """Count thin straight lines (ruling lines) as clusters of consecutive rows/columns
-    whose longest dark run reaches min_run. Thick clusters are bands, not lines."""
-    import re as _re
-    w, h = binary.size
-    data = binary.tobytes()
-    lines, run = 0, 0
-    for y in range(h):
-        row = data[y * w:(y + 1) * w]
-        longest = 0
-        for m in _re.finditer(rb"\xff+", row):
-            n = m.end() - m.start()
-            if n > longest:
-                longest = n
-        if longest >= min_run:
-            run += 1
-        else:
-            if 0 < run <= max_thick:
-                lines += 1
-            run = 0
-    if 0 < run <= max_thick:
-        lines += 1
-    return lines
-
-def _detect_table_grid(gray) -> bool:
-    """Detect tables that word confidence cannot see: ruling-line grids and light
-    row-separator tables. A garbled table inside an otherwise fine page must still
-    force human review. Notice boxes (2 lines) and colored bands (thick clusters)
-    deliberately do not count. Rotated grids more than ~1 degree can be missed."""
-    try:
-        from PIL import Image as _PILImage
-        w, h = gray.size
-        if w < 200 or h < 200:
-            return False
-        transpose = getattr(getattr(_PILImage, "Transpose", _PILImage), "TRANSPOSE")
-        dark = gray.point(lambda v: 255 if v < 128 else 0)
-        h_lines = _thin_line_clusters(dark, int(w * 0.35))
-        v_lines = _thin_line_clusters(dark.transpose(transpose), int(h * 0.08))
-        if (h_lines >= 3 and v_lines >= 2) or (h_lines >= 2 and v_lines >= 3):
-            return True
-        light = gray.point(lambda v: 255 if v < 215 else 0)
-        return _thin_line_clusters(light, int(w * 0.55)) >= 3
-    except Exception:
-        return False
-
 def _word_boxes_from_data(data):
     """Word boxes straight from Tesseract's own data, in the order it read them."""
     boxes = []
@@ -194,7 +149,122 @@ def _table_digit_refiner():
         return None
 
 
-def _structured_page_text(img, data):
+_DIGITS_ONLY = re.compile(r"[\d\u0660-\u0669]+")
+_ASCII_TO_ARABIC = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+# الحبر داخل صندوق رقم الطبقة: مقيس على هذه الصفحات، الرقم المطبوع 0.159 إلى 0.246
+# ورقم طبقة لا حبر له 0.0000 (صفحة الغلاف تحمل "0" في التذييل بلا أثر على الورق).
+_LAYER_INK_MIN = 0.02
+_LAYER_INK_DPI = 200
+
+
+def _to_arabic_indic(value):
+    """الرقم كما يُطبع على الورقة، لا كما تُصدّره الطبقة بأرقام لاتينية."""
+    return (value or "").translate(_ASCII_TO_ARABIC)
+
+
+def _layer_number_context(page):
+    """أرقام طبقة النص ومواضعها، للصفحة التي يقرؤها OCR.
+
+    الطبقة في هذا المسح تُخطئ في الكلمات وتُصيب في الأرقام، لكنها تحمل أيضًا أرقامًا
+    لا أثر لها على الورق (رقم صفحة مخفي)، فتُقاس بالحبر قبل أن تُقبل.
+    """
+    try:
+        words = page.get_text("words") or []
+    except Exception:
+        return None
+    items = []
+    for word in words:
+        try:
+            text = (word[4] or "").strip()
+            if not text or not _DIGITS_ONLY.fullmatch(text):
+                continue
+            items.append({"box": [float(word[0]), float(word[1]), float(word[2]), float(word[3])],
+                          "text": text})
+        except (IndexError, TypeError, ValueError):
+            continue
+    if not items:
+        return None
+    context = {"words": items}
+    try:
+        import numpy as _np
+        from PIL import Image as _PILImage
+        scale = _LAYER_INK_DPI / 72.0
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+        img = _PILImage.open(io.BytesIO(pix.tobytes("png"))).convert("L")
+        mask = _np.array(img) < 128
+        context["mask"] = mask
+        context["mask_scale"] = mask.shape[1] / float(page.rect.width or 1.0)
+    except Exception:
+        pass
+    return context
+
+
+def _layer_word_has_ink(layer, box):
+    """هل يوجد حبر في صندوق الرقم؟ بلا قياس لا تُقبل الطبقة."""
+    mask = layer.get("mask")
+    mask_scale = layer.get("mask_scale")
+    if mask is None or not mask_scale:
+        return True
+    try:
+        x0, y0, x1, y1 = [value * mask_scale for value in box]
+    except (TypeError, ValueError):
+        return False
+    width, height = x1 - x0, y1 - y0
+    # حواف الصندوق قد تلمس خطًا في الإطار أو قاعدة الجدول؛ الحبر المطلوب في قلبه
+    x0, x1 = x0 + width * 0.15, x1 - width * 0.15
+    y0, y1 = y0 + height * 0.15, y1 - height * 0.15
+    crop = mask[max(0, int(y0)):int(y1) + 1, max(0, int(x0)):int(x1) + 1]
+    if crop.size == 0:
+        return False
+    return float(crop.mean()) >= _LAYER_INK_MIN
+
+
+def _layer_number_at(layer, scale, box):
+    """رقم الطبقة الذي يقع في هذا الموضع وحده؛ متعدد أو بلا حبر يُرجع None."""
+    hits = []
+    for word in layer.get("words") or []:
+        bx0, by0, bx1, by1 = word["box"]
+        center_x = (bx0 + bx1) / 2.0 * scale
+        center_y = (by0 + by1) / 2.0 * scale
+        if box["x0"] <= center_x <= box["x1"] and box["y0"] <= center_y <= box["y1"]:
+            if _layer_word_has_ink(layer, word["box"]):
+                hits.append(word["text"])
+    return hits[0] if len(hits) == 1 else None
+
+
+def _merge_layer_numbers(boxes, layer, scale):
+    """يستبدل أرقام OCR الخاطئة بأرقام الطبقة حين يقع رقم الطبقة في الموضع نفسه."""
+    merged, count = [], 0
+    for box in boxes:
+        text = (box.get("text") or "").strip()
+        if text and _DIGITS_ONLY.fullmatch(text):
+            hit = _layer_number_at(layer, scale, box)
+            converted = _to_arabic_indic(hit or text)
+            if converted != text:
+                box = dict(box, text=converted)
+                if hit:
+                    count += 1
+        merged.append(box)
+    return merged, count
+
+
+def _merge_cell_number(layer, scale, cell_box, text):
+    """خلية رقم: تُقرأ من الطبقة إن وُجد رقم مطابق لموضعها، وإلا يبقى ما قرأه OCR."""
+    stripped = (text or "").strip()
+    if stripped and not _DIGITS_ONLY.fullmatch(stripped):
+        return None, ""          # خلية كلام: لا تُمسّ
+    box = {"x0": cell_box[0], "y0": cell_box[1], "x1": cell_box[2], "y1": cell_box[3]}
+    hit = _layer_number_at(layer, scale, box)
+    if hit:
+        value = _to_arabic_indic(hit)
+        return (value, "layer") if value != stripped else (None, "layer")
+    if not stripped:
+        return None, "ocr_empty"
+    # الرقم الذي قرأه OCR يبقى، ويُعرض بأرقام الورقة لا بأرقام الطبقة
+    return (_to_arabic_indic(stripped) if _to_arabic_indic(stripped) != stripped else None, "ocr")
+
+
+def _structured_page_text(img, data, layer=None, page_width_pt=None):
     """Rebuild the page's structure from the word boxes.
 
     A ruled table comes back as a real grid and a two-column page comes back column by
@@ -210,8 +280,29 @@ def _structured_page_text(img, data):
         boxes = _word_boxes_from_data(data)
         if not boxes:
             return "", {}
-        blocks = ocr_layout.build_blocks(np.array(img.convert("L")), boxes,
-                                         refine=_table_digit_refiner())
+        scale = None
+        if layer and page_width_pt:
+            try:
+                scale = float(img.width) / float(page_width_pt)
+            except (TypeError, ValueError, ZeroDivisionError):
+                scale = None
+        merged_count = 0
+        gray = np.array(img.convert("L"))
+        try:
+            grid_xs, _grid_ys = ocr_layout.table_grid(gray)
+        except Exception:
+            grid_xs = []
+        # صفحة جدول: الأرقام تُقرأ بعد القراءة الثانية للخانات (refine)، فدمج الكلمات
+        # قبلها كان يُبطلها. صفحة نص: الكلمات وحدها هي المتاحة، فتُدمج قبل البناء.
+        reader = None
+        if layer and scale:
+            if grid_xs:
+                def reader(row, column, cell_box, text):
+                    return _merge_cell_number(layer, scale, cell_box, text)
+            else:
+                boxes, merged_count = _merge_layer_numbers(boxes, layer, scale)
+        blocks = ocr_layout.build_blocks(gray, boxes,
+                                         refine=_table_digit_refiner(), cell_reader=reader)
         if not blocks:
             return "", {}
         first = blocks[0]
@@ -223,18 +314,23 @@ def _structured_page_text(img, data):
                     "table_reconstructed": True,
                     "table_rows": len(rows),
                     "table_columns": width,
+                    "table_marked_cells": len(first.get("marked") or []),
+                    "table_marked_boxes": first.get("marked_boxes") or [],
+                    "numbers_from_layer": merged_count + sum(
+                        1 for source in (first.get("cell_sources") or []) if source[2] == "layer"),
                 }
             return "", {}
         if int(first.get("columns", 1) or 1) > 1:
             return ocr_layout.render_markdown(blocks), {
                 "table_reconstructed": False,
                 "columns": int(first["columns"]),
+                "numbers_from_layer": merged_count,
             }
     except Exception:
         return "", {}
     return "", {}
 
-def _ocr_image_with_confidence(img_bytes: bytes) -> tuple[str, dict]:
+def _ocr_image_with_confidence(img_bytes: bytes, layer=None, page_width_pt=None) -> tuple[str, dict]:
     pyt, Image = _prepare_tesseract()
     try:
         img = Image.open(io.BytesIO(img_bytes))
@@ -274,7 +370,8 @@ def _ocr_image_with_confidence(img_bytes: bytes) -> tuple[str, dict]:
                 pass
     if current_words:
         lines.append(" ".join(current_words))
-    structured_text, structure_info = _structured_page_text(img, data)
+    structured_text, structure_info = _structured_page_text(img, data, layer=layer,
+                                                           page_width_pt=page_width_pt)
     mean_confidence = sum(confidences) / len(confidences) if confidences else 0.0
     confident_ratio = sum(value >= 50 for value in confidences) / len(confidences) if confidences else 0.0
     try:
@@ -328,7 +425,10 @@ def _ocr_confidence_acceptable(metrics: dict) -> bool:
             int(metrics.get("word_count", 0) or 0) > 0):
         return False
     dark_ratio = float(metrics.get("dark_ratio", 0) or 0)
-    if dark_ratio >= 0.005 and float(metrics.get("ink_coverage", 1) or 0) < 0.6:
+    # خطوط الجدول حبر لا يغطيه صندوق كلمة، فصفحة جدول سليمة تفشل هذا الشرط دائمًا.
+    # الشرط غايته كشف قراءة ناقصة للنص، لا بنية الجدول: يُستثنى الجدول المبني.
+    table_ok = bool(metrics.get("table_reconstructed"))
+    if (not table_ok) and dark_ratio >= 0.005 and float(metrics.get("ink_coverage", 1) or 0) < 0.6:
         return False
     # A table page is no longer rejected on sight: when the grid was rebuilt with
     # rows and columns the text is usable. Only an unreconstructed table stays
@@ -347,156 +447,17 @@ _PDF_CONTROL_CHARS = re.compile(r"[\x01-\x08\x0B\x0C\x0E-\x1F]")
 PDF_MAX_PAGES = int(os.environ.get("JIAS_PDF_MAX_PAGES", "3000"))
 PDF_MAX_OCR_PAGES = int(os.environ.get("JIAS_PDF_MAX_OCR_PAGES", "3000"))
 
-def _pdf_text_has_dense_presentation_forms(text: str) -> bool:
-    raw = text or ""
-    visible = [ch for ch in raw if not ch.isspace()]
-    count = len(_ARABIC_PRESENTATION_FORMS.findall(raw))
-    return count >= 4 and bool(visible) and count / len(visible) >= 0.25
-
-def _normalize_pdf_text(text: str) -> str:
-    """Normalize Arabic presentation glyphs without rewriting words or punctuation."""
-    return unicodedata.normalize("NFKC", text or "")
-
 _AR_FWD_WORDS = {"على", "إلى", "التي", "الذي", "هذا", "هذه", "ذلك", "بعد", "كان", "وقد", "الى", "عن", "مع", "قد", "تم", "لم", "أو", "في", "من", "أن", "إن"}
 _AR_REV_WORDS = {w[::-1] for w in _AR_FWD_WORDS}
-
-def _arabic_text_looks_reversed(text: str) -> bool:
-    """Detect an Arabic text layer stored in visual (reversed) order, which reads as gibberish.
-
-    Counts common words and the article 'ال' forwards versus backwards. It only flags
-    the page for OCR/review; it never rewrites the text.
-    """
-    tokens = re.findall(r"[\u0621-\u064A]+", text or "")
-    if sum(len(t) for t in tokens) < 20:
-        return False
-    fwd = sum(1 for t in tokens if t in _AR_FWD_WORDS or (len(t) > 3 and t.startswith("ال")))
-    rev = sum(1 for t in tokens if t in _AR_REV_WORDS or (len(t) > 3 and t.endswith("لا")))
-    return rev >= 3 and rev >= 2 * fwd + 1
-
-def _pdf_text_needs_ocr(text: str) -> bool:
-    """Flag suspicious PDF text before normalization can hide glyph-map problems.
-
-    A few presentation forms can be legitimate, but a dense run often means that
-    the PDF text layer exposes shaped glyphs in visual order. Treat that density
-    as an OCR/review trigger, not as proof that the page is unreadable.
-    """
-    raw = text or ""
-    if _pdf_text_has_dense_presentation_forms(raw):
-        return True
-    if _arabic_text_looks_reversed(raw):
-        return True
-
-    normalized = _normalize_pdf_text(raw)
-    if _PRIVATE_OR_REPLACEMENT.search(normalized) or _PDF_CONTROL_CHARS.search(normalized):
-        return True
-    visible = [ch for ch in normalized if not ch.isspace()]
-    if not visible:
-        return False
-    invalid = sum(1 for ch in visible if unicodedata.category(ch) in {"Co", "Cs", "Cn"})
-    return invalid / len(visible) >= 0.01
-
-def _pdf_page_is_visually_blank(page) -> bool:
-    """Skip truly blank separator pages so they do not block a whole PDF import."""
-    try:
-        from PIL import Image
-        pix = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5), colorspace=fitz.csGRAY, alpha=False)
-        image = Image.open(io.BytesIO(pix.tobytes("png"))).convert("L")
-        histogram = image.histogram()
-        total = max(1, sum(histogram))
-        dark_pixels = sum(histogram[:245])
-        # Keep this deliberately strict: faint scans must be OCRed, not discarded.
-        return image.getextrema() == (255, 255) or (
-            sum(value * count for value, count in enumerate(histogram)) / total >= 254.8
-            and dark_pixels / total <= 0.00025
-        )
-    except Exception:
-        return False
-
-def _pdf_page_has_substantial_image(page) -> bool:
-    """Detect scanned page content even when a tiny selectable header is present."""
-    try:
-        page_area = max(1.0, float(page.rect.width * page.rect.height))
-        images = page.get_image_info(xrefs=True)
-        covered = 0.0
-        for item in images:
-            bbox = item.get("bbox")
-            if not bbox:
-                continue
-            rect = fitz.Rect(bbox) & page.rect
-            if not rect.is_empty:
-                covered += max(0.0, rect.width * rect.height)
-        # Sum can over-count overlapping images; cap it at the page area.
-        return min(covered, page_area) / page_area >= 0.18
-    except Exception:
-        return False
-
-def _otsu_threshold(gray) -> int:
-    """يحسب حد الفصل بين الحبر والورق من توزيع الإضاءة (طريقة Otsu)."""
-    histogram = gray.histogram()
-    total = sum(histogram)
-    if not total:
-        return 200
-    total_sum = sum(level * count for level, count in enumerate(histogram))
-    sum_back, weight_back, best, threshold = 0.0, 0, -1.0, 200
-    for level in range(256):
-        weight_back += histogram[level]
-        if weight_back == 0:
-            continue
-        weight_fore = total - weight_back
-        if weight_fore == 0:
-            break
-        sum_back += level * histogram[level]
-        mean_back = sum_back / weight_back
-        mean_fore = (total_sum - sum_back) / weight_fore
-        between = weight_back * weight_fore * (mean_back - mean_fore) ** 2
-        if between > best:
-            best, threshold = between, level
-    return threshold
-
-
-def _estimate_skew_angle(gray) -> float:
-    """يقدّر ميل الصفحة بالدرجات من نسخة مصغّرة، بتكلفة منخفضة على الصفحات الكبيرة."""
-    try:
-        from PIL import Image as _PILImage
-        sample = gray.copy()
-        sample.thumbnail((700, 1000))
-        ink = sample.point(lambda v: 0 if v < 160 else 255)
-        best_angle, best_score = 0.0, -1.0
-        for step in range(-6, 7):
-            angle = step * 0.5
-            rotated = ink.rotate(angle, resample=_PILImage.BILINEAR, fillcolor=255)
-            rotated = rotated.point(lambda v: 0 if v < 128 else 255)
-            width = rotated.width
-            data = rotated.tobytes()
-            counts = [data[row * width:(row + 1) * width].count(0) for row in range(rotated.height)]
-            score = sum(count * count for count in counts) / max(1, rotated.height)
-            if score > best_score:
-                best_score, best_angle = score, angle
-        return best_angle
-    except Exception:
-        return 0.0
-
-
-def _preprocess_for_ocr(image):
-    """يهيّئ صورة الصفحة قبل القراءة: تباين، إزالة ضوضاء، تعديل ميل، وضوح، ثم فصل الحبر عن الورق."""
-    from PIL import Image as _PILImage
-    from PIL import ImageFilter, ImageOps
-    gray = image.convert("L") if image.mode != "L" else image
-    gray = ImageOps.autocontrast(gray, cutoff=1)
-    gray = gray.filter(ImageFilter.MedianFilter(3))
-    angle = _estimate_skew_angle(gray)
-    if abs(angle) >= 0.5:
-        gray = gray.rotate(angle, resample=_PILImage.BICUBIC, fillcolor=255)
-    gray = gray.filter(ImageFilter.UnsharpMask(radius=1.2, percent=140, threshold=3))
-    threshold = _otsu_threshold(gray)
-    return gray.point(lambda value: 255 if value > threshold else 0)
-
 
 def _ocr_page_best_effort(page) -> tuple[str, dict]:
     """Try a readable local render first, then a sharper/higher-DPI retry if needed."""
     attempts = []
     max_ocr_pixels = 18_000_000
     page_area = max(1.0, float(page.rect.width * page.rect.height))
+    # أرقام الطبقة تُجمع مرة واحدة للصفحة: لا تتغير بتغير محاولة القراءة
+    layer = _layer_number_context(page)
+    page_width_pt = float(page.rect.width or 0) or None
     # 300 نقطة/بوصة هو الحد الأدنى المقبول للخط العربي المطبوع؛ 180 كانت تُسقط
     # نقاط الحروف وتخلط الكلمات. تُجرّب الصفحة كما هي، ثم بعد تحسين الصورة،
     # ثم بدقة أعلى، ويُختار أفضل ناتج بالثقة والتغطية.
@@ -516,8 +477,12 @@ def _ocr_page_best_effort(page) -> tuple[str, dict]:
                     image_bytes = buffer.getvalue()
                 except Exception:
                     pass
-            recognized, confidence = _ocr_image_with_confidence(image_bytes)
+            recognized, confidence = _ocr_image_with_confidence(image_bytes, layer=layer,
+                                                                page_width_pt=page_width_pt)
             confidence["_scale"] = scale
+            # مقاس الصورة التي قُرئت فعلًا: شاشة المراجعة ترسم مستطيلات الخانات
+            # فوق صورة أخرى، فبلا هذا المقاس لا تعرف كيف تُحاذيها
+            confidence["_image_size"] = [int(pix.width), int(pix.height)]
             attempts.append((recognized, confidence))
             if _ocr_confidence_acceptable(confidence):
                 break
@@ -531,11 +496,18 @@ def _ocr_page_best_effort(page) -> tuple[str, dict]:
     # a legal-quality decision. Low-confidence text remains review-gated below.
     def score(item):
         text, metrics = item
+        # صفوف الجدول جزء من النتيجة: محاولة تُسقط صفوفًا ليست أفضل لمجرد أن ثقتها أعلى
+        rows = int(metrics.get("table_rows", 0) or 0)
         return (float(metrics.get("mean_confidence", 0) or 0) * 0.6
                 + float(metrics.get("confident_word_ratio", 0) or 0) * 35
                 + min(int(metrics.get("word_count", 0) or 0), 100) * 0.05
+                + min(rows, 40) * 0.8
                 + (0.01 if text.strip() else 0))
-    return max(attempts, key=score)
+    best = max(attempts, key=score)
+    # القراءة الثانية للأرقام تُجرى بعد بناء النص؛ تحتاج طبقة الصفحة نفسها لتُبقي
+    # رقم الطبقة ولا تستبدله بقراءة شكل خاطئة
+    best[1]["_layer_context"] = layer
+    return best
 
 def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
     """Extract each page, OCR suspicious text pages, and report unreadable pages.
@@ -588,12 +560,21 @@ def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
                 recognized, confidence = _ocr_page_best_effort(page)
                 digit_boxes = confidence.pop("_digit_boxes", [])
                 digit_scale = confidence.pop("_scale", 260 / 72.0)
+                layer_context = confidence.pop("_layer_context", None)
+                layer_lookup = None
+                if layer_context and digit_scale:
+                    def layer_lookup(box_px, _layer=layer_context, _scale=float(digit_scale)):
+                        x, y, w, h = box_px
+                        box_pt = {"x0": x / _scale, "y0": y / _scale,
+                                  "x1": (x + w) / _scale, "y1": (y + h) / _scale}
+                        return _layer_number_at(_layer, 1.0, box_pt)
                 if confidence.get("table_detected"):
                     table_pages.append(page_no)
                 ocr_confidence[page_no] = confidence
                 try:
                     recognized, page_numeric = numeric_audit.second_pass_page(
-                        page, page_no, recognized, digit_boxes, digit_scale)
+                        page, page_no, recognized, digit_boxes, digit_scale,
+                        layer_lookup=layer_lookup)
                     if page_numeric:
                         numeric_items.extend(page_numeric)
                 except Exception:
@@ -627,7 +608,10 @@ def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
                 unreadable_pages.append(page_no)
         if not page_text.strip() and page_no in unreadable_pages:
             page_text = "[تعذر استخراج نص موثوق؛ راجع صورة الصفحة قبل الاعتماد]"
-        _marks = _count_table_marks(page_text)
+        # العلامة صارت موضعًا لا محرفًا: تُقرأ من البلوك، ويبقى العدّ من النص
+        # احتياطًا لسجلات قديمة كُتبت فيها العلامة محرفًا
+        _marks = int((ocr_confidence.get(page_no) or {}).get("table_marked_cells") or 0) \
+            or _count_table_marks(page_text)
         if _marks:
             marked_cells[page_no] = _marks
         parts.append(f"[صفحة {page_no}]\n{page_text}")
@@ -643,42 +627,6 @@ def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
         "marked_cells": marked_cells,
     }
 
-def _extract_pdf_native_pages(file_bytes: bytes) -> tuple[str, dict]:
-    """Extract embedded text only after flagged pages have had human review."""
-    try:
-        doc = fitz.open(stream=file_bytes, filetype="pdf")
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail="تعذر فتح ملف PDF المراجع.") from exc
-    parts, unreadable = [], []
-    for page_number, page in enumerate(doc, 1):
-        text = page.get_text("text") or ""
-        parts.append(f"[صفحة {page_number}]\n{text}\n")
-        if not text.strip() or _pdf_text_needs_ocr(text):
-            unreadable.append(page_number)
-    return "".join(parts), {"total_pages": len(doc), "ocr_pages": [],
-                             "unreadable_pages": unreadable,
-                             "ocr_pages_without_arabic": []}
-
-def extract_text_from_pdf_checked(file_bytes: bytes, *, inspection_case: bool = False) -> tuple[str, dict]:
-    """Reject partial PDF text before it can become evidence, a reference, or a template."""
-    extracted, diagnostics = extract_pdf_text_with_quality(file_bytes)
-    if diagnostics["total_pages"] == 0:
-        raise HTTPException(status_code=422, detail="تعذر فتح ملف PDF أو لم يحتوِ صفحات قابلة للقراءة.")
-    unreadable = diagnostics.get("unreadable_pages", [])
-    if unreadable:
-        pages = ", ".join(map(str, unreadable))
-        raise HTTPException(status_code=422, detail=(
-            f"لم أستطع قراءة صفحات PDF التالية قراءة موثوقة: {pages}. "
-            "الملف محفوظ ولم يُفقد؛ افتح مراجعة الصفحات واحدة واحدة واعتمد نصها أو استبعدها، ثم أعد التحليل."
-        ))
-    if inspection_case and diagnostics.get("ocr_pages_without_arabic"):
-        pages = ", ".join(map(str, diagnostics["ocr_pages_without_arabic"]))
-        raise HTTPException(status_code=422, detail=(
-            f"لم ينتج OCR نصًا عربيًا كافيًا في صفحات القضية التالية: {pages}. "
-            "لم يبدأ التحليل؛ راجع الصفحة أو أعد رفع نسخة أوضح."
-        ))
-    return extracted, diagnostics
-
 def extract_pdf_for_deposit(file_bytes: bytes) -> tuple[str, dict]:
     """Return PDF text for a human-review queue; never mark it legally approved."""
     extracted, diagnostics = extract_pdf_text_with_quality(file_bytes)
@@ -693,16 +641,6 @@ def extract_pdf_for_deposit(file_bytes: bytes) -> tuple[str, dict]:
             "وجرب نسخة أوضح أو ارفع الصفحات كصور واضحة."
         ))
     return extracted, diagnostics
-
-def pdf_diagnostic_message(diagnostics: dict) -> str:
-    warnings = []
-    unreadable = diagnostics.get("unreadable_pages", [])
-    if unreadable:
-        warnings.append("صفحات تحتاج مقابلة الأصل: " + ", ".join(map(str, unreadable)))
-    blank = diagnostics.get("blank_pages", [])
-    if blank:
-        warnings.append("صفحات خالية تم تجاوز OCR لها: " + ", ".join(map(str, blank)))
-    return "؛ ".join(warnings)
 
 def _purge_pdf_review_sessions():
     cutoff = time.time() - _PDF_REVIEW_TTL_SECONDS
@@ -753,45 +691,3 @@ def _count_table_marks(text: str) -> int:
                 n += line.count("؟")
         return n
 
-
-def _scan_pdf_pages(file_bytes: bytes) -> dict:
-    try:
-        doc = fitz.open(stream=file_bytes, filetype="pdf")
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail="تعذر فتح PDF. تحقق من سلامة الملف ثم أعد اختياره.") from exc
-    if len(doc) < 1 or len(doc) > PDF_MAX_PAGES:
-        raise HTTPException(status_code=413, detail=f"عدد صفحات PDF خارج النطاق المدعوم للمراجعة (1–{PDF_MAX_PAGES} صفحة).")
-    rows, candidates = [], []
-    for page_number, page in enumerate(doc, 1):
-        text = page.get_text("text") or ""
-        stripped = text.strip()
-        reasons = []
-        if not stripped:
-            reasons.append("لا يوجد نص رقمي مستخرج")
-        elif len(stripped) < 30:
-            reasons.append("النص المستخرج قصير")
-        broken = _pdf_text_needs_ocr(text)
-        bad_count = len(re.findall(r"[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFD\uE000-\uF8FF\uFB50-\uFDFF\uFE70-\uFEFF]", text))
-        visible_count = sum(not ch.isspace() for ch in text)
-        symbol_count = sum(unicodedata.category(ch).startswith(("S", "C"))
-                           and not ch.isspace() for ch in text)
-        if broken or bad_count:
-            reasons.append("محارف أو ترميز خط مشتبه به")
-        if visible_count >= 20 and symbol_count / visible_count >= 0.18:
-            reasons.append("نسبة مرتفعة من الرموز غير النصية")
-        if len(stripped) < 80 and _pdf_page_has_substantial_image(page):
-            reasons.append("صورة ممسوحة مع طبقة نص قصيرة؛ يلزم التحقق من اكتمال الاستخراج")
-        row = {"page": page_number, "native_chars": len(stripped), "native_text": text,
-               "candidate": bool(reasons), "reasons": reasons}
-        rows.append(row)
-        if reasons:
-            candidates.append(row)
-    return {"total_pages": len(doc), "pages": rows, "candidates": candidates}
-
-def _native_pdf_text_usable(text: str) -> bool:
-    text = text or ""
-    bad_count = len(re.findall(r"[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFD\uE000-\uF8FF\uFB50-\uFDFF\uFE70-\uFEFF]", text))
-    visible_count = sum(not ch.isspace() for ch in text)
-    symbol_count = sum(unicodedata.category(ch).startswith(("S", "C")) and not ch.isspace() for ch in text)
-    return bool(text.strip()) and not _pdf_text_needs_ocr(text) and not bad_count and not (
-        visible_count >= 20 and symbol_count / visible_count >= 0.18)
