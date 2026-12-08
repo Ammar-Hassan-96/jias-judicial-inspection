@@ -540,6 +540,8 @@ function legalRefCard(ref) {
     const code = String(ref.doc_code || "").trim();
     const hits = Number(ref.match_count || 0);
     const snippet = String(ref.snippet || "");
+    // ملف قيد قراءة نصه: يُعلن على البطاقة نفسها بدل أن يبدو ناقصًا أو غير موجود في بحث المساعد
+    const readingNow = ["pending", "retry"].includes(String(ref.derived_status || ""));
     return `
         <article class="legal-ref-card" data-ref-id="${id}">
             <div class="legal-ref-card-head">
@@ -556,8 +558,10 @@ function legalRefCard(ref) {
                 <button type="button" class="legal-ref-open-doc" onclick="openReferenceDocument(${id}, ${JSON.stringify(String(ref.title || "")).replace(/"/g, "&quot;")})">📄 فتح المستند</button>
                 <button type="button" class="legal-ref-expand" data-expand-target="${id}" onclick="toggleReferenceText(${id})">📖 عرض النص كاملاً (${charsLabel})</button>
                 <button type="button" class="legal-ref-map-btn" onclick="openLegalReferenceMap(${id})">🗺️ خريطة المواد</button>
+                ${readingNow ? `<span class="legal-ref-reading" title="لم ينته استخراج نص هذا الملف بعد، فلا يدخل بحث المساعد حتى ينتهي">⏳ قيد القراءة — لا يدخل بحث المساعد بعد</span>` : ""}
             </div>
             <pre class="legal-ref-fulltext" id="legal-ref-full-${id}" hidden dir="auto"></pre>
+            <div class="legal-ref-map" id="legal-ref-map-${id}" hidden></div>
         </article>`;
 }
 
@@ -588,6 +592,9 @@ window.toggleReferenceText = async function (id) {
     }
     box.hidden = false;
     if (button) button.textContent = "📖 طوي النص";
+    // النص يُفتح حيث يقرأ المستخدم: لو خرج عن الشاشة يُقرَّب إليه بدل تركه يبحث عنه
+    const rect = box.getBoundingClientRect();
+    if (rect.top < 0 || rect.top > window.innerHeight - 80) box.scrollIntoView({ block: "start" });
 };
 
 let legalFullTextResults = null;    // نتائج البحث في النص الكامل من السيرفر
@@ -731,6 +738,7 @@ async function openLibraryMap() {
     const units = document.getElementById("legal-map-units");
     if (units) { units.hidden = true; units.innerHTML = ""; }
     if (list) list.innerHTML = `<div class="empty-files-msg">جارٍ بناء خريطة المواد…</div>`;
+    pane.scrollIntoView({ block: "start" });   // الخريطة العامة تظهر في أول القسم، فتُقرَّب للقارئ
     try {
         const res = await fetch("/api/legal/map?limit=300");
         const data = await res.json();
@@ -756,27 +764,51 @@ async function openLibraryMap() {
     }
 }
 
+// خريطة مرجع واحد تُعرض حيث يقرأ المستخدم: داخل بطاقة المرجع نفسها إن كانت معروضة على الشاشة.
+// قبل ذلك كانت تُعرض دائمًا في أول القسم، فمن يقرأ مستندًا في آخر القائمة يضطر للصعود لأعلى الصفحة
+// ليرى الملخص والمواد والأقسام التي طلبها. الخريطة العامة (زر «خريطة المواد») تبقى في أول القسم.
 window.openLegalReferenceMap = async function (id) {
     const pane = legalMapPane();
     const units = document.getElementById("legal-map-units");
     if (!pane || !units) return;
-    pane.hidden = false;
-    units.hidden = false;
-    units.innerHTML = `<div class="empty-files-msg">جارٍ قراءة خريطة المرجع…</div>`;
+    const inline = document.getElementById(`legal-ref-map-${Number(id)}`);
+    const host = inline || units;
+    if (inline) {
+        // الخريطة العامة (لو كانت مفتوحة) تُغلق: خريطة المرجع تظهر في بطاقته هو، فلا تبقى خانة فارغة فوق
+        units.hidden = true;
+        units.innerHTML = "";
+        pane.hidden = true;
+        inline.hidden = false;
+    } else {
+        pane.hidden = false;
+        units.hidden = false;
+    }
+    const loading = `<div class="empty-files-msg">جارٍ قراءة خريطة المرجع…</div>`;
+    host.innerHTML = loading;
+    const bringIntoView = () => {
+        const box = inline || pane;
+        const rect = box.getBoundingClientRect();
+        if (rect.top < 0 || rect.top > window.innerHeight - 120) box.scrollIntoView({ block: inline ? "start" : "start" });
+    };
+    if (inline) bringIntoView();
     try {
         const res = await fetch(`/api/references/${Number(id)}/map`);
         const data = await res.json();
         if (!res.ok) throw new Error(apiError(data) || "تعذر قراءة خريطة المرجع.");
         const title = document.getElementById("legal-map-title");
         if (title) title.textContent = `🗺️ خريطة: ${data.title}`;
+        const head = inline
+            ? `<div class="legal-map-head"><strong>🗺️ خريطة: ${escapeHtml(data.title || "")}</strong><button type="button" class="legal-ref-delete" onclick="closeLegalReferenceMap(${Number(id)})">إغلاق</button></div>`
+            : "";
         if (!data.units || !data.units.length) {
-            units.innerHTML = data.text_read_failed
+            host.innerHTML = head + (data.text_read_failed
                 ? `<div class="empty-files-msg">تعذّرت قراءة نص هذا المرجع من القاعدة الآن، فلا يمكن عرض خريطته. أعد المحاولة؛ وإن تكرر، فالخلل في القراءة لا في الملف نفسه.</div>`
-                : `<div class="empty-files-msg">هذا المرجع بلا نص مخزّن، فلا خريطة له. أعد إيداعه بنص مقروء ليدخل الخريطة.</div>`;
+                : `<div class="empty-files-msg">هذا المرجع بلا نص مخزّن، فلا خريطة له. أعد إيداعه بنص مقروء ليدخل الخريطة.</div>`);
+            bringIntoView();
             return;
         }
         const kindLabel = data.units[0].kind === "page" ? "صفحة" : data.units[0].kind === "article" ? "مادة" : "مقطع";
-        units.innerHTML = `<p class="legal-map-units-head">${data.units.length} ${kindLabel} مستخرجة آليًا من النص المخزّن — بلا مراجعة بشرية، فهي فهرس للوصول لا اعتماد.</p>` +
+        host.innerHTML = head + `<p class="legal-map-units-head">${data.units.length} ${kindLabel} مستخرجة آليًا من النص المخزّن — بلا مراجعة بشرية، فهي فهرس للوصول لا اعتماد.</p>` +
             data.units.map(unit => `
                 <div class="legal-map-unit">
                     <div class="legal-map-unit-head">
@@ -785,9 +817,18 @@ window.openLegalReferenceMap = async function (id) {
                     </div>
                     <p class="legal-map-unit-preview">${escapeHtml(unit.preview || unit.label || "")}</p>
                 </div>`).join("");
+        bringIntoView();
     } catch (error) {
-        units.innerHTML = `<div class="empty-files-msg">${escapeHtml(error.message || "تعذر قراءة خريطة المرجع.")}</div>`;
+        host.innerHTML = `<div class="empty-files-msg">${escapeHtml(error.message || "تعذر قراءة خريطة المرجع.")}</div>`;
+        bringIntoView();
     }
+};
+
+window.closeLegalReferenceMap = function (id) {
+    const inline = document.getElementById(`legal-ref-map-${Number(id)}`);
+    if (!inline) return;
+    inline.hidden = true;
+    inline.innerHTML = "";
 };
 
 document.getElementById("btn-legal-map")?.addEventListener("click", () => void openLibraryMap());
