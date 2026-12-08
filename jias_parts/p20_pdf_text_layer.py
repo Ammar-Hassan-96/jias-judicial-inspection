@@ -126,6 +126,10 @@ def pdf_diagnostic_message(diagnostics: dict) -> str:
     blank = diagnostics.get("blank_pages", [])
     if blank:
         warnings.append("صفحات خالية تم تجاوز OCR لها: " + ", ".join(map(str, blank)))
+    incomplete = diagnostics.get("incomplete_pages", [])
+    if incomplete:
+        warnings.append("صفحات نصها قد يكون ناقصًا: حبرها لم تقع عليه الكلمات المقروءة؛ "
+                        "راجع صورة الصفحة قبل الاعتماد: " + ", ".join(map(str, incomplete)))
     return "؛ ".join(warnings)
 
 _DOT_LEADERS = re.compile(r"\.{4,}")
@@ -300,4 +304,3 @@ def _preprocess_for_ocr(image):
     gray = gray.filter(ImageFilter.UnsharpMask(radius=1.2, percent=140, threshold=3))
     threshold = _otsu_threshold(gray)
     return gray.point(lambda value: 255 if value > threshold else 0)
-
