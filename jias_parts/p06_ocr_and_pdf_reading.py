@@ -93,8 +93,9 @@ def _prepare_tesseract():
         if not _OCR_TESSDATA_CONFIG:
             # حزمة العربية تُسلَّم مع البرنامج في offline_ocr، فلا يحتاج جهاز العميل إنترنت
             # ولا تثبيتًا يدويًا لقراءة صفحة ممسوحة. تُنسخ إلى مجلد بيانات قابل للكتابة.
-            bundled_ara = os.path.join(BASE_DIR, "offline_ocr", "ara.traineddata")
-            if os.path.isfile(bundled_ara):
+            _cands = [os.path.join(b, "offline_ocr", "ara.traineddata") for b in jias_paths.resource_dirs()]
+            bundled_ara = next((n for n in _cands if os.path.isfile(n)), "")
+            if bundled_ara:
                 bundled_dir = os.path.join(DATA_DIR, "tessdata_normalized")
                 os.makedirs(bundled_dir, exist_ok=True)
                 bundled_target = os.path.join(bundled_dir, "ara.traineddata")
@@ -794,4 +795,3 @@ def _native_pdf_text_usable(text: str) -> bool:
     symbol_count = sum(unicodedata.category(ch).startswith(("S", "C")) and not ch.isspace() for ch in text)
     return bool(text.strip()) and not _pdf_text_needs_ocr(text) and not bad_count and not (
         visible_count >= 20 and symbol_count / visible_count >= 0.18)
-
