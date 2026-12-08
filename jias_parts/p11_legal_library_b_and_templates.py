@@ -97,9 +97,10 @@ async def upload_guideline_template(
     duplicates = []
     try:
         if raw_text.strip():
+            # النموذج يُعتمد فور وصوله (قرار صاحب البرنامج، ٨ ديسمبر ٢٠٢٦)؛ ولا يُستشهد به كنص قانوني
             conn.execute(
-                "INSERT INTO reference_docs (doc_type, sub_category, title, content, topic_tags, target_doc_type) "
-                "VALUES ('نموذج استرشادي مودع للمراجعة', ?, ?, ?, ?, ?)",
+                "INSERT INTO reference_docs (doc_type, sub_category, title, content, topic_tags, target_doc_type, "
+                "is_approved) VALUES ('نموذج استرشادي مودع للمراجعة', ?, ?, ?, ?, ?, 1)",
                 (category, f"نموذج: {doc_role}", raw_text.strip(), topic_tags, doc_role))
             saved += 1
         for filename, folder, payload in entries:
@@ -122,8 +123,10 @@ async def upload_guideline_template(
     if not saved:
         raise HTTPException(status_code=422, detail="اختر ملفًا أو الصق نصًا لإيداع النموذج.")
     _ensure_derived_ocr_worker()
-    message = (f"تم إيداع {_ar_items(saved, 'سجل واحد', 'سجلين', 'سجلات', 'سجلًا')} "
-               "كما هي بلا تعديل، وربطها بنوع المحرر. لم يُعتمد تلقائيًا.")
+    message = (f"تم استيراد {_ar_items(saved, 'نموذج واحد', 'نموذجين', 'نماذج', 'نموذجًا')} "
+               "كما هي بلا تعديل، وربطها بنوع المحرر. الاستيراد معتمد فور وصوله، والمساعد يقدر يشتغل "
+               "عليه الآن ويسمّيه في مصادره «النماذج الاسترشادية». النموذج لا يُستشهد به كنص قانوني؛ "
+               "الاستشهاد بالقانون من المكتبة وحدها.")
     if duplicates:
         message += f" ومنها {_ar_items(len(duplicates), 'ملف واحد', 'ملفين', 'ملفات', 'ملفًا')} مطابق لموجود مسبقًا، وأُضيفت كلها."
     return {"status": "success", "message": message, "sanitized": "",
