@@ -404,14 +404,33 @@ def _ocr_image_with_confidence(img_bytes: bytes, layer=None, page_width_pt=None)
         table_detected = _detect_table_grid(gray)
     except Exception:
         dark_ratio, ink_coverage, table_detected = 0.0, 1.0, False
-    return (structured_text or "\n".join(lines)), {"mean_confidence": round(mean_confidence, 1),
-                               "confident_word_ratio": round(confident_ratio, 3),
-                               "word_count": len(confidences),
-                               "dark_ratio": round(dark_ratio, 4),
-                               "ink_coverage": round(ink_coverage, 3),
-                               "table_detected": table_detected,
-                               "_digit_boxes": digit_boxes,
-                               **structure_info}
+    metrics = {"mean_confidence": round(mean_confidence, 1),
+               "confident_word_ratio": round(confident_ratio, 3),
+               "word_count": len(confidences),
+               "dark_ratio": round(dark_ratio, 4),
+               "ink_coverage": round(ink_coverage, 3),
+               "table_detected": table_detected,
+               "_digit_boxes": digit_boxes,
+               **structure_info}
+    metrics["maybe_incomplete"] = _page_text_maybe_incomplete(metrics)
+    return (structured_text or "\n".join(lines)), metrics
+
+_INK_INSIDE_WORDS_MIN = 0.05
+
+def _page_text_maybe_incomplete(metrics: dict) -> bool:
+    """صفحة فيها حبر ظاهر لم تقع عليه الكلمات المقروءة: النص ناقص ولو بدا نصًا.
+
+    المقيس على مسح التفتيش (صفحات مقروءة كصور، الطبقة مستبعدة): الحبر الواقع داخل
+    كلمات مقروءة من 0.109 (صفحة شبه خالية) إلى 0.792، وصفحة 147 سليمة 0.49،
+    وصفحة 140 نموذج 0.40، وصفحة العنوان 0.298. الصفحة نفسها (147) بعد إضاءة غير
+    متساوية وضجيج نسخ تسقط إلى 0.008 مع 12 كلمة من 157. العتبة 0.05 تفصل
+    الحالتين بفارق يزيد على عشر مرات من الجهتين، ولا تطلق على أي صفحة سليمة قيست.
+    """
+    if int(metrics.get("word_count", 0) or 0) <= 0:
+        return False
+    if float(metrics.get("dark_ratio", 0) or 0) < 0.005:
+        return False
+    return float(metrics.get("ink_coverage", 1) or 0) < _INK_INSIDE_WORDS_MIN
 
 def _ocr_confidence_acceptable(metrics: dict) -> bool:
     """A confidence estimate is a failure gate, not proof of textual correctness.
@@ -532,6 +551,7 @@ def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
         raise HTTPException(status_code=413, detail=f"ملف PDF يتجاوز الحد المدعوم ({PDF_MAX_PAGES} صفحة). قسّمه إلى ملفات أصغر.")
     parts, ocr_pages, unreadable_pages, ocr_pages_without_arabic, blank_pages = [], [], [], [], []
     low_confidence_ocr_pages, ocr_confidence, table_pages = [], {}, []
+    incomplete_pages = []
     numeric_items = []
     marked_cells = {}
     for page_no, page in enumerate(doc, 1):
@@ -573,6 +593,8 @@ def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
                 if confidence.get("table_detected"):
                     table_pages.append(page_no)
                 ocr_confidence[page_no] = confidence
+                if confidence.get("maybe_incomplete"):
+                    incomplete_pages.append(page_no)
                 try:
                     recognized, page_numeric = numeric_audit.second_pass_page(
                         page, page_no, recognized, digit_boxes, digit_scale,
@@ -623,6 +645,7 @@ def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
         "blank_pages": blank_pages,
         "ocr_pages_without_arabic": ocr_pages_without_arabic,
         "low_confidence_ocr_pages": low_confidence_ocr_pages,
+        "incomplete_pages": incomplete_pages,
         "ocr_confidence": ocr_confidence,
         "table_pages": table_pages,
         "numeric_items": numeric_items,
