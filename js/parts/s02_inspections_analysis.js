@@ -169,7 +169,60 @@ const pdfReviewText = document.getElementById("pdf-review-text");
 const pdfReviewButtons = ["pdf-review-zoom-in","pdf-review-zoom-out","pdf-review-rotate","pdf-review-crop-toggle","pdf-review-crop-reset","pdf-review-reset","pdf-review-contrast","pdf-review-deskew","pdf-review-ocr","pdf-review-vision","pdf-review-confirm-native","pdf-review-approve","pdf-review-dismiss-marks","pdf-review-reset-decision","pdf-review-skip"]
     .map(id=>document.getElementById(id)).filter(Boolean);
 function pdfPageNumber(){return Number(pdfReviewPageSelect?.value||0);}
-function updateMarkDismissButton(){const btn=document.getElementById("pdf-review-dismiss-marks");if(!btn)return;const marks=((pdfReviewText&&pdfReviewText.value)||"").match(/؟/g)||[];btn.disabled=!marks.length;}
+function pdfReviewMarkBoxes(){
+    // مواضع الخانات المعلَّمة تأتي من القراءة نفسها (مستطيلات ببكسلات الصورة)، لا من محرف
+    // في النص: النص يُخزَّن ويُصدَّر، فعلامة فيه تسافر معه. العرض وحده يرسمها.
+    const page=pdfPageNumber();
+    const boxes=(pdfReviewState&&page&&pdfReviewState.ocrResults?.[page]?.marked_boxes)||[];
+    return Array.isArray(boxes)?boxes:[];
+}
+function updateMarkDismissButton(){const btn=document.getElementById("pdf-review-dismiss-marks");if(!btn)return;const legacy=((pdfReviewText&&pdfReviewText.value)||"").match(/؟/g)||[];btn.disabled=!(pdfReviewMarkBoxes().length||legacy.length);}
+function pdfReviewBoxMapper(){
+    // المستطيلات ببكسلات الصورة التي قُرئت. القراءة التلقائية تُصيَّر بـ180 نقطة/بوصة
+    // والصفحة المعروضة بـ300، ثم قد يدوّر المستخدم الصفحة، فتُحوَّل الزوايا إلى فضاء
+    // اللوحة الحالي قبل الرسم بدل رسمها كما هي فيظهر التحديد في غير مكانه.
+    const page=pdfPageNumber();
+    const space=(pdfReviewState&&page&&pdfReviewState.ocrResults?.[page]?.__box_space)||null;
+    if(!space||!pdfReviewBitmap||!pdfCropCanvas||!space.w||!space.h)return null;
+    const bw=pdfReviewBitmap.naturalWidth,bh=pdfReviewBitmap.naturalHeight;
+    const a=(Number(space.angle)||0)*Math.PI/180;
+    const b=(pdfReviewTransforms.rotate+pdfReviewTransforms.deskew)*Math.PI/180;
+    const cw=pdfCropCanvas.width,ch=pdfCropCanvas.height;
+    if(Math.abs(a-b)<1e-9&&space.w===cw&&space.h===ch)return null;   // نفس الفضاء تمامًا
+    const quarter=Math.round(a/(Math.PI/2))%2!==0;                   // 90 أو 270 درجة تبدّل العرض والارتفاع
+    const pageW=quarter?space.h:space.w,pageH=quarter?space.w:space.h;
+    const sx=bw/pageW,sy=bh/pageH;
+    return (x,y)=>{
+        const dx=x-space.w/2,dy=y-space.h/2;
+        const ux=Math.cos(a)*dx+Math.sin(a)*dy;      // ارجع إلى إحداثيات الصفحة غير المدوّرة
+        const uy=-Math.sin(a)*dx+Math.cos(a)*dy;
+        const px=ux*sx,py=uy*sy;                      // إلى مقاس صورة الصفحة المعروضة
+        return [Math.cos(b)*px-Math.sin(b)*py+cw/2, Math.sin(b)*px+Math.cos(b)*py+ch/2];
+    };
+}
+function drawPdfMarkOverlay(){
+    if(!pdfCropCanvas)return;
+    const boxes=pdfReviewMarkBoxes();if(!boxes.length)return;
+    const map=pdfReviewBoxMapper();
+    const ctx=pdfCropCanvas.getContext("2d");
+    const lw=Math.max(3,Math.round(pdfCropCanvas.width/700));
+    const fs=Math.round(Math.max(16,pdfCropCanvas.width/32));
+    ctx.save();ctx.lineWidth=lw;ctx.strokeStyle="#b3261e";
+    for(const b of boxes){
+        let x0=Number(b[0]),y0=Number(b[1]),x1=Number(b[2]),y1=Number(b[3]);
+        if(![x0,y0,x1,y1].every(Number.isFinite))continue;
+        if(map){
+            const pts=[map(x0,y0),map(x1,y0),map(x0,y1),map(x1,y1)];
+            x0=Math.min(...pts.map(p=>p[0]));x1=Math.max(...pts.map(p=>p[0]));
+            y0=Math.min(...pts.map(p=>p[1]));y1=Math.max(...pts.map(p=>p[1]));
+        }
+        ctx.strokeRect(x0,y0,Math.max(6,x1-x0),Math.max(6,y1-y0));
+        ctx.fillStyle="rgba(179,38,30,.92)";
+        ctx.font=`bold ${fs}px "IBM Plex Sans Arabic",system-ui,sans-serif`;
+        ctx.fillText("؟",x0+Math.round(lw*1.5),y0+fs);
+    }
+    ctx.restore();
+}
 function pdfReviewMessage(text,kind=""){if(!pdfReviewStatus)return;pdfReviewStatus.textContent=text;pdfReviewStatus.className=`pdf-review-status${kind?` is-${kind}`:""}`;}
 function resetPdfReview(message="اختر ملف PDF لعرض الصفحات المرشحة."){
     const autoGreenSw=document.getElementById("pdf-review-auto-green");
@@ -202,7 +255,8 @@ async function startPdfReview(file, mountTarget=null){
         if(!res.ok)throw new Error(res.__detail||body.detail||"تعذر فحص صفحات PDF.");
         if(sessionToken!==pdfReviewSessionToken)return;
         pdfReviewState={sessionId:body.session_id,source:body.source,totalPages:body.total_pages,
-            candidates:body.candidates||[],decisions:body.decisions||{},selectedPages:new Set(),fileName:file.name};
+            candidates:body.candidates||[],decisions:body.decisions||{},selectedPages:new Set(),fileName:file.name,
+            fragmentPages:body.fragment_pages||[],ocrResults:{}};
         document.getElementById("pdf-review-file-badge").textContent=`${body.source} — ${body.total_pages} صفحة`;
         if(!window.__lastCaseRef&&file.name)window.__lastCaseRef=file.name.replace(/\.[^.]+$/,"");
         document.getElementById("pdf-review-source-label").textContent=`${body.source} — صفحة لم تُحدد`;
@@ -211,6 +265,8 @@ async function startPdfReview(file, mountTarget=null){
         pdfReviewPageSelect.disabled=false;pdfReviewDpi.disabled=false;
         renderPdfReviewCandidates();updateApproveGreenButton();
         const savedCount=Object.keys(pdfReviewState.decisions).length;
+        pdfReviewUpdateBulkEstimate();
+        if(pdfReviewState.fragmentPages.length)pdfReviewMessage(`${pdfReviewState.fragmentPages.length} صفحة طبقتها النصية مقطّعة إلى كلمات من حرف أو حرفين، وستُقرأ من صورتها عند فتح كل منها. `,"warning");
         pdfReviewMessage((body.candidates?.length?`${body.notice} الصفحات المقترحة للمراجعة: ${body.candidates.map(x=>x.page).join("، ")}. احسم كل ترشيح قبل بدء الفحص.`:`${body.notice} لم تظهر صفحات مرشحة آليًا؛ يمكنك معاينة أي صفحة يدويًا.`)+(savedCount?` استُعيدت قرارات مراجعة سابقة لنفس الملف (${savedCount} صفحة).`:""),body.candidates?.length?"warning":"success");
         const visionRes=await fetch("/api/pdf-review/vision-capability");const vision=await visionRes.json();
         const visionButton=document.getElementById("pdf-review-vision");
@@ -548,7 +604,7 @@ async function startAutoOcrReview(){
         try{
             const res=await fetch(`/api/pdf-review/sessions/${encodeURIComponent(pdfReviewState.sessionId)}/pages/${page}/ocr-auto`,{method:"POST"});
             const data=await res.json();
-            if(res.ok){pdfReviewState.ocrResults[page]=data;
+            if(res.ok){data.__box_space={w:(data.image_size||[])[0]||0,h:(data.image_size||[])[1]||0,angle:0};pdfReviewState.ocrResults[page]=data;
                 if(pdfPageNumber()===page&&pdfReviewText&&!pdfReviewText.value.trim())pdfReviewText.value=data.text||"";
             }else{pdfReviewState.ocrResults[page]={color:"red",text:""};}
         }catch(e){pdfReviewState.ocrResults[page]={color:"red",text:""};}
@@ -633,6 +689,61 @@ function renderPdfReviewCandidates(){
     }
     updatePreviewFromReview();
 }
+let pdfReviewBulkStop=false, pdfReviewBulkRunning=false;
+function pdfReviewUnreadFragments(){
+    if(!pdfReviewState)return [];
+    return (pdfReviewState.fragmentPages||[]).filter(p=>!pdfReviewState.ocrResults?.[p]);
+}
+function pdfReviewUpdateBulkEstimate(){
+    const btn=document.getElementById("pdf-review-ocr-all"),est=document.getElementById("pdf-review-ocr-all-estimate");
+    if(!btn||!est)return;
+    const left=pdfReviewUnreadFragments();
+    btn.disabled=pdfReviewBulkRunning||!left.length;
+    if(!left.length){est.textContent="لا صفحات مقطّعة متبقية";return;}
+    // 17 ثانية للصفحة مقيسة على هذا المسح (84 ثانية لخمس صفحات)
+    const mins=Math.max(1,Math.round(left.length*17/60));
+    est.textContent=`${left.length} صفحة متبقية، نحو ${mins} دقيقة، ويمكن إيقافها في أي وقت`;
+}
+async function startPdfReviewBulkOcr(){
+    if(pdfReviewBulkRunning||!pdfReviewState)return;
+    const todo=pdfReviewUnreadFragments();
+    if(!todo.length)return;
+    pdfReviewBulkRunning=true;pdfReviewBulkStop=false;
+    const stopBtn=document.getElementById("pdf-review-ocr-all-stop");
+    if(stopBtn)stopBtn.disabled=false;
+    pdfReviewUpdateBulkEstimate();
+    let done=0;
+    for(const page of todo){
+        if(pdfReviewBulkStop)break;
+        pdfReviewMessage(`قراءة الصور: ${done+1} من ${todo.length} (صفحة ${page})…`,"warning");
+        try{
+            const res=await fetch(`/api/pdf-review/sessions/${encodeURIComponent(pdfReviewState.sessionId)}/pages/${page}/ocr-auto`,{method:"POST"});
+            const data=await res.json();
+            if(res.ok&&data&&data.page){
+                data.__box_space={w:(data.image_size||[])[0]||0,h:(data.image_size||[])[1]||0,angle:0};
+                pdfReviewState.ocrResults[page]=data;
+                done+=1;
+                if(pdfPageNumber()===page&&pdfReviewText&&!pdfReviewText.value.trim()){pdfReviewText.value=data.text||"";updateMarkDismissButton();drawPdfMarkOverlay();}
+            }
+        }catch(e){/* صفحة تعذّرت تبقى كما هي، وتُقرأ عند فتحها */}
+        renderPdfReviewCandidates();pdfReviewUpdateBulkEstimate();
+    }
+    pdfReviewBulkRunning=false;
+    if(stopBtn)stopBtn.disabled=true;
+    pdfReviewUpdateBulkEstimate();
+    const left=pdfReviewUnreadFragments().length;
+    pdfReviewMessage(pdfReviewBulkStop
+        ? `أُوقفت القراءة بعد ${done} صفحة. الصفحات المقروءة محفوظة كما هي، والمتبقي ${left} صفحة تُقرأ عند فتح كل منها.`
+        : `انتهت قراءة ${done} صفحة من الصور. المتبقي ${left}.`,pdfReviewBulkStop?"warning":"success");
+}
+function pdfReviewReadFragmentOnOpen(page){
+    // صفحة طبقتها مقطّعة: تُقرأ من صورتها حين يفتحها المراجع، لا كل الصفحات سلفًا
+    if(!pdfReviewState||!page)return;
+    if(!(pdfReviewState.fragmentPages||[]).includes(page))return;
+    if(pdfReviewState.ocrResults?.[page])return;
+    const btn=document.getElementById("pdf-review-ocr");
+    if(btn&&!btn.disabled)btn.click();
+}
 async function loadPdfReviewPage(page){
     if(!pdfReviewState||!page)return;
     pdfReviewMessage(`جارٍ تحويل الصفحة ${page} محليًا إلى صورة...`);
@@ -651,6 +762,7 @@ async function loadPdfReviewPage(page){
                 const resetDecisionButton=document.getElementById("pdf-review-reset-decision");if(resetDecisionButton)resetDecisionButton.disabled=!pdfReviewState.decisions[page];
                 pdfReviewMessage(native.native_usable?`الصورة والنص الرقمي للصفحة ${page} معروضان جنبًا إلى جنب. طابقهما قبل تأكيد النص؛ لم يدخل التحليل بعد.`:`الصورة معروضة. النص الرقمي غير موجود أو مشتبه به؛ استخدم OCR المحلي أو صحح النص يدويًا بعد مقابلة الصورة.` ,native.native_usable?"":"warning");
             }catch(error){document.getElementById("pdf-review-confirm-native").disabled=true;pdfReviewText.value="";pdfReviewMessage(error.message||"تعذر عرض النص الرقمي.","error");}
+            pdfReviewReadFragmentOnOpen(page);
         };img.onerror=()=>{throw new Error("تعذر تحميل صورة الصفحة محليًا.");};img.src=pdfReviewImageUrl;
     }catch(error){pdfReviewMessage(error.message||"تعذر عرض صورة الصفحة.","error");}
 }
@@ -672,6 +784,7 @@ function drawPdfReviewCanvas(){
 function drawPdfCropOverlay(){
     if(!pdfCropCanvas)return;const ctx=pdfCropCanvas.getContext("2d");ctx.clearRect(0,0,pdfCropCanvas.width,pdfCropCanvas.height);
     if(pdfReviewTransforms.crop){const r=pdfReviewTransforms.crop;ctx.fillStyle="rgba(18,52,62,.18)";ctx.fillRect(0,0,pdfCropCanvas.width,pdfCropCanvas.height);ctx.clearRect(r.x,r.y,r.w,r.h);ctx.strokeStyle="#c89318";ctx.lineWidth=Math.max(3,pdfCropCanvas.width/700);ctx.strokeRect(r.x,r.y,r.w,r.h);}
+    drawPdfMarkOverlay();
 }
 async function savePdfPageDecision(page,decision,text){
     const res=await fetch(`/api/pdf-review/sessions/${encodeURIComponent(pdfReviewState.sessionId)}/pages/${page}/decision`,{
@@ -701,7 +814,7 @@ pdfCropCanvas?.addEventListener("pointermove",ev=>{if(!pdfReviewTransforms.drag)
 pdfCropCanvas?.addEventListener("pointerup",()=>{pdfReviewTransforms.drag=null;});
 document.getElementById("pdf-review-ocr")?.addEventListener("click",async ev=>{
     const btn=ev.currentTarget;btn.disabled=true;pdfReviewMessage("جارٍ تشغيل OCR العربي على الصورة المحلية...");
-    try{const blob=await pdfCanvasBlob(),fd=new FormData();fd.append("image",blob,"page.png");fd.append("dpi",pdfReviewDpi.value);const res=await fetch(`/api/pdf-review/sessions/${encodeURIComponent(pdfReviewState.sessionId)}/pages/${pdfPageNumber()}/ocr`,{method:"POST",body:fd});const data=await res.json();if(!res.ok)throw new Error(res.__detail||data.detail||"تعذر OCR المحلي.");pdfReviewText.value=data.text||"";updateMarkDismissButton();pdfReviewState.ocrResults[data.page]=data;renderPdfReviewCandidates();updateApproveGreenButton();const score=data.confidence?.mean_confidence;const scoreNote=Number.isFinite(score)?` تقدير ثقة Tesseract: ${score}/100، وهو مؤشر آلي لا يضمن صحة الكلمات.`:"";const numCheck=data.numeric_check;const numNote=numCheck&&numCheck.count?` الصفحة فيها ${numCheck.count} رقم/تاريخ (${numCheck.disagree||0} منها اختلفت فيه القراءتان): طابق كل رقم بالصورة قبل الاعتماد.`:"";const tableNote=data.confidence&&data.confidence.table_detected?" الصفحة تحتوي جدولًا: راجع كل خانة فيه يدويًا، فقراءة الجداول غير مضمونة.":"";pdfReviewMessage(data.text?(data.confidence_gate_passed?`نتيجة OCR محلية مقترحة للصفحة ${data.page}.${scoreNote}${numNote}${tableNote} طابقها بالصورة وصححها قبل الاعتماد.`:`أنتج OCR نصًا منخفض الثقة للصفحة ${data.page}.${scoreNote}${numNote}${tableNote} لا تعتمده قبل تصحيحه كاملًا بمقابلة الصورة.`):"لم يستخرج OCR نصًا واضحًا. اكتب ما تقرأه يدويًا، أو اترك الجزء غير المقروء دون تخمين.",data.text?"warning":"error");}
+    try{const blob=await pdfCanvasBlob(),fd=new FormData();fd.append("image",blob,"page.png");fd.append("dpi",pdfReviewDpi.value);const res=await fetch(`/api/pdf-review/sessions/${encodeURIComponent(pdfReviewState.sessionId)}/pages/${pdfPageNumber()}/ocr`,{method:"POST",body:fd});const data=await res.json();if(!res.ok)throw new Error(res.__detail||data.detail||"تعذر OCR المحلي.");pdfReviewText.value=data.text||"";data.__box_space={w:(data.image_size||[])[0]||0,h:(data.image_size||[])[1]||0,angle:0};pdfReviewState.ocrResults[data.page]=data;updateMarkDismissButton();drawPdfMarkOverlay();pdfReviewUpdateBulkEstimate();renderPdfReviewCandidates();updateApproveGreenButton();const score=data.confidence?.mean_confidence;const scoreNote=Number.isFinite(score)?` تقدير ثقة Tesseract: ${score}/100، وهو مؤشر آلي لا يضمن صحة الكلمات.`:"";const numCheck=data.numeric_check;const numNote=numCheck&&numCheck.count?` الصفحة فيها ${numCheck.count} رقم/تاريخ (${numCheck.disagree||0} منها اختلفت فيه القراءتان): طابق كل رقم بالصورة قبل الاعتماد.`:"";const tableNote=data.confidence&&data.confidence.table_detected?" الصفحة تحتوي جدولًا: راجع كل خانة فيه يدويًا، فقراءة الجداول غير مضمونة.":"";pdfReviewMessage(data.text?(data.confidence_gate_passed?`نتيجة OCR محلية مقترحة للصفحة ${data.page}.${scoreNote}${numNote}${tableNote} طابقها بالصورة وصححها قبل الاعتماد.`:`أنتج OCR نصًا منخفض الثقة للصفحة ${data.page}.${scoreNote}${numNote}${tableNote} لا تعتمده قبل تصحيحه كاملًا بمقابلة الصورة.`):"لم يستخرج OCR نصًا واضحًا. اكتب ما تقرأه يدويًا، أو اترك الجزء غير المقروء دون تخمين.",data.text?"warning":"error");}
     catch(error){pdfReviewMessage(error.message||"تعذر تشغيل OCR المحلي.","error");}finally{btn.disabled=false;}
 });
 document.getElementById("pdf-review-vision")?.addEventListener("click",async ev=>{
@@ -746,6 +859,13 @@ function showMarkUndo(page){
     box.appendChild(undo);
     setTimeout(clear,12000);
 }
+document.getElementById("pdf-review-ocr-all")?.addEventListener("click",()=>{void startPdfReviewBulkOcr();});
+document.getElementById("pdf-review-ocr-all-stop")?.addEventListener("click",ev=>{
+    // الإيقاف يُقبل فورًا ويظهر أثره، لكن الصفحة التي تُقرأ الآن تُترك تكتمل فلا يُفقد عملها
+    pdfReviewBulkStop=true;
+    ev.currentTarget.disabled=true;
+    pdfReviewMessage("سأتوقف بعد إنهاء الصفحة التي تُقرأ الآن؛ ما قُرئ يبقى محفوظًا.","warning");
+});
 document.getElementById("pdf-review-dismiss-marks")?.addEventListener("click",async ev=>{
     const page=pdfPageNumber(),text=pdfReviewText.value.trim();if(!pdfReviewState||!page)return;
     const marks=(text.match(/؟/g)||[]).length;
