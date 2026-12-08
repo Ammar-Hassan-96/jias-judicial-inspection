@@ -37,3 +37,4 @@ dist/
 *.spec.bak
 voice_models/
 JIAS_Voice_Arabic_Setup.zip
+voice_engine/

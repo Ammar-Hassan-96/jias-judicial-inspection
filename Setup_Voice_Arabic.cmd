@@ -6,55 +6,50 @@ echo ================================================
 echo   Arabic voice search setup - run once
 echo ================================================
 echo.
-echo This file installs the voice engine only.
-echo The voice model ships in the separate bundle, inside the voice_models folder.
+echo This file installs nothing and downloads nothing.
+echo It checks the voice engine files and runs a two second test.
+
+set "ENGINE=voice_engine"
+set "EXE=%ENGINE%\whisper-cli.exe"
+set "MODEL="
+
+if not exist "%ENGINE%" goto :no_engine
+if not exist "%EXE%" goto :no_exe
+for %%f in ("%ENGINE%\ggml-*.bin") do set "MODEL=%%~ff"
+if not defined MODEL goto :no_model
+
+echo Engine: %EXE%
+echo Model : %MODEL%
 echo.
-
-if not exist "voice_models" goto :no_models
-if not exist "voice_models\faster-whisper-small-ct2\model.bin" goto :no_model
-
-set "PY=python"
-if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
-if exist "runtime\Python313\python.exe" if not exist ".venv\Scripts\python.exe" set "PY=runtime\Python313\python.exe"
-
-"%PY%" -c "import faster_whisper" >nul 2>&1
-if not errorlevel 1 goto :ready
-
-echo [INSTALL] The voice engine is not installed on this computer. Installing now.
-if exist "wheels" goto :from_wheels
-"%PY%" -m pip install faster-whisper
-goto :verify
-
-:from_wheels
-echo [INSTALL] Installing from the wheels folder, no internet needed.
-"%PY%" -m pip install --no-index --find-links wheels faster-whisper
-
-:verify
-"%PY%" -c "import faster_whisper" >nul 2>&1
-if errorlevel 1 goto :failed
-
-:ready
+echo Running the test...
 echo.
-echo DONE. The voice engine is ready.
-echo Start the program with run.bat, then open the assistant panel; the voice button is now enabled.
-echo The voice stays on this computer; nothing is uploaded.
+"%EXE%" -m "%MODEL%" -f "%ENGINE%\selftest.wav" -l ar -t 2 -nt -np
+if errorlevel 1 goto :test_failed
+echo.
+echo DONE. The voice engine works on this computer.
+echo Start the program with run.bat, open the assistant panel, and the voice button is enabled.
+echo Nothing is uploaded: the voice stays on this computer.
 goto :end
 
-:no_models
-echo [STOP] The folder voice_models is missing next to this file.
+:no_engine
+echo [STOP] The folder voice_engine is missing next to this file.
 echo Unzip the voice bundle JIAS_Voice_Arabic_Setup.zip into this folder first, then run this file again.
+goto :end
+
+:no_exe
+echo [STOP] voice_engine\whisper-cli.exe is missing.
+echo Unzip the voice bundle again and keep the whole voice_engine folder as it is.
 goto :end
 
 :no_model
-echo [STOP] The model file voice_models\faster-whisper-small-ct2\model.bin is missing.
-echo Unzip the voice bundle JIAS_Voice_Arabic_Setup.zip into this folder first, then run this file again.
+echo [STOP] No ggml model file inside voice_engine.
+echo Unzip the voice bundle again and keep the whole voice_engine folder as it is.
 goto :end
 
-:failed
+:test_failed
 echo.
-echo [STOP] The voice engine did not install.
-echo 1. Check the internet connection, then run this file again.
-echo 2. If this computer has no internet, put the engine wheel files in a folder named wheels next to this file.
+echo [STOP] The engine is there but the test did not finish.
+echo Send this window as a screenshot; the program itself still works without voice.
 
 :end
 echo.

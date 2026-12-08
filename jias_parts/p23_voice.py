@@ -4,6 +4,10 @@
 # فيه OCR والمساعد أيضًا. لا شيء يُعدَّل من الصوت: الأمر يُعرض على المستخدم أولًا.
 import base64
 import io
+import os
+import shutil
+import subprocess
+import tempfile
 import wave
 
 import voice_commands
@@ -12,7 +16,72 @@ VOICE_MAX_SECONDS = 30          # مقطع أطول من هذا يُرفض: ال
 VOICE_IDLE_UNLOAD_SECONDS = 120  # بعدها يُفرَّغ الموديل من الذاكرة
 VOICE_SAMPLE_RATE = 16000
 
+# محرك خارجي جاهز (whisper.cpp): ملف تنفيذي ونموذج ggml في مجلد voice_engine.
+# لا يحتاج أي حزمة بايثون ولا أي بناء على جهاز المستخدم، ولهذا هو المسار المفضّل:
+# بايثون 3.15 على ويندوز ليس لكل مكتباته ملفات جاهزة، فتثبيت faster-whisper يفشل بالبناء من المصدر.
+VOICE_ENGINE_DIR = "voice_engine"
+VOICE_CLI_NAMES = ("whisper-cli.exe", "whisper-cli", "main.exe", "main")
+VOICE_CLI_MODELS = ("ggml-small-q5_1.bin", "ggml-small.bin", "ggml-medium-q5_0.bin",
+                    "ggml-base.bin", "ggml-tiny.bin")
+
 _voice_state = {"model": None, "name": "", "last_used": 0.0, "loads": 0, "last_seconds": None, "error": ""}
+
+
+def voice_engine_dir():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), VOICE_ENGINE_DIR)
+
+
+def voice_cli():
+    """(exe, model) للمحرك الجاهز إن وُجد، وإلا ("", "")."""
+    base = voice_engine_dir()
+    exe = ""
+    for name in VOICE_CLI_NAMES:
+        if os.path.isfile(os.path.join(base, name)):
+            exe = os.path.join(base, name)
+            break
+    model = ""
+    for name in VOICE_CLI_MODELS:
+        if os.path.isfile(os.path.join(base, name)):
+            model = os.path.join(base, name)
+            break
+    if exe and model:
+        return exe, model
+    return "", ""
+
+
+def voice_engine_name():
+    exe, model = voice_cli()
+    if exe:
+        return "whisper.cpp — %s" % os.path.basename(model)
+    return ""
+
+
+def _transcribe_with_cli(exe, model_path, frames, rate, prompt):
+    """يشغّل whisper.cpp كعملية مستقلة: تُحمَّل عند الطلب وتخرج من الذاكرة بمجرد انتهائها."""
+    threads = max(1, min(4, os.cpu_count() or 2))
+    work = tempfile.mkdtemp(prefix="jias-voice-")
+    try:
+        wav_path = os.path.join(work, "in.wav")
+        with wave.open(wav_path, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(rate)
+            out.writeframes(frames)
+        cmd = [exe, "-m", model_path, "-f", wav_path, "-l", "ar", "-t", str(threads),
+               "-bs", "5", "-nt", "-np"]
+        if prompt:
+            cmd += ["--prompt", prompt]
+        kwargs = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x08000000        # بلا نافذة سوداء تظهر وتختفي
+        proc = subprocess.run(cmd, capture_output=True, timeout=180, **kwargs)
+        text = (proc.stdout or b"").decode("utf-8", "replace")
+        if proc.returncode != 0 and not text.strip():
+            err = (proc.stderr or b"").decode("utf-8", "replace").strip()[-300:]
+            raise RuntimeError("whisper-cli: %s" % err)
+        return " ".join(line.strip() for line in text.splitlines() if line.strip()).strip()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def voice_model_dir():
@@ -30,6 +99,8 @@ def voice_model_path():
 
 
 def voice_available():
+    if voice_cli()[0]:
+        return True, ""
     try:
         import faster_whisper  # noqa: F401
     except Exception:
@@ -117,7 +188,7 @@ def voice_status():
     ok, why = voice_available()
     _maybe_unload_voice()
     return {"available": ok, "reason": why, "loaded": _voice_state["model"] is not None,
-            "model": _voice_state["name"], "loads": _voice_state["loads"],
+            "engine": voice_engine_name(), "model": _voice_state["name"], "loads": _voice_state["loads"],
             "last_seconds": _voice_state["last_seconds"],
             "max_seconds": VOICE_MAX_SECONDS,
             "note": "التعرف على الصوت يعمل على هذا الجهاز فقط؛ لا يُرسل أي صوت إلى أي مكان."}
@@ -144,20 +215,28 @@ async def voice_transcribe(request: Request):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=422, detail="تعذر قراءة التسجيل.") from exc
-    _maybe_unload_voice()
-    if _voice_state["model"] is None:
-        try:
-            _load_voice_model()
-        except Exception as exc:
-            _voice_state["error"] = type(exc).__name__
-            raise HTTPException(status_code=503, detail="تعذر تحميل نموذج الصوت.") from exc
     prompt = "، ".join(voice_vocabulary())
+    exe, model_file = voice_cli()
     t0 = time.time()
     try:
-        segments, _info = _voice_state["model"].transcribe(
-            io.BytesIO(raw), language="ar", beam_size=5, vad_filter=True,
-            initial_prompt=prompt, condition_on_previous_text=False)
-        transcript = " ".join(s.text.strip() for s in segments).strip()
+        if exe:
+            transcript = _transcribe_with_cli(exe, model_file, frames, rate, prompt)
+            _voice_state["name"] = voice_engine_name()
+            _voice_state["loads"] += 1
+        else:
+            _maybe_unload_voice()
+            if _voice_state["model"] is None:
+                try:
+                    _load_voice_model()
+                except Exception as exc:
+                    _voice_state["error"] = type(exc).__name__
+                    raise HTTPException(status_code=503, detail="تعذر تحميل نموذج الصوت.") from exc
+            segments, _info = _voice_state["model"].transcribe(
+                io.BytesIO(raw), language="ar", beam_size=5, vad_filter=True,
+                initial_prompt=prompt, condition_on_previous_text=False)
+            transcript = " ".join(s.text.strip() for s in segments).strip()
+    except HTTPException:
+        raise
     except Exception as exc:
         _voice_state["error"] = type(exc).__name__
         raise HTTPException(status_code=500, detail="تعذر تفريغ التسجيل.") from exc

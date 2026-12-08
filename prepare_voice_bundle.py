@@ -11,6 +11,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.join(ROOT, "voice_models", "faster-whisper-small-ct2")
+ENGINE_DIR = os.path.join(ROOT, "voice_engine")   # whisper.cpp: exe + ggml model، بلا بايثون
 SETUP = "Setup_Voice_Arabic.cmd"
 README = "خطوات_تركيب_الصوت.txt"
 TARGET = "JIAS_Voice_Arabic_Setup.zip"
@@ -30,7 +31,26 @@ STEPS = """حزمة الصوت العربية — تُثبَّت مرة واحد
 """
 
 
+def build_engine_bundle():
+    """حزمة whisper.cpp: ملف تنفيذي ونموذج ggml، لا تحتاج أي حزمة بايثون على جهاز العميل."""
+    if not os.path.isdir(ENGINE_DIR):
+        return 1
+    with zipfile.ZipFile(TARGET, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
+        for base, dirs, files in os.walk(ENGINE_DIR):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for name in files:
+                full = os.path.join(base, name)
+                z.write(full, os.path.relpath(full, ROOT))
+        if os.path.exists(os.path.join(ROOT, SETUP)):
+            z.write(os.path.join(ROOT, SETUP), SETUP)
+        z.writestr(README, STEPS)
+    print("تم بناء %s — %.0f ميجابايت" % (TARGET, os.path.getsize(TARGET) / (1024 * 1024)))
+    return 0
+
+
 def main():
+    if os.path.isdir(ENGINE_DIR):
+        return build_engine_bundle()
     if not os.path.isdir(MODEL_DIR):
         print("نموذج الصوت غير موجود في voice_models/faster-whisper-small-ct2")
         return 1
