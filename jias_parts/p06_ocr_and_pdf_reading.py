@@ -288,10 +288,13 @@ def _structured_page_text(img, data, layer=None, page_width_pt=None):
                 scale = None
         merged_count = 0
         gray = np.array(img.convert("L"))
+        grid_is_table = False
         try:
             grid_xs, grid_ys = ocr_layout.table_grid(gray)
             if not ocr_layout.grid_explains_page(boxes, grid_xs, grid_ys):
                 grid_xs = []          # إطار لا جدول: تُقرأ الصفحة نصًا، فلا قارئ خانات
+            else:
+                grid_is_table = True
         except Exception:
             grid_xs = []
         # صفحة جدول: الأرقام تُقرأ بعد القراءة الثانية للخانات (refine)، فدمج الكلمات
@@ -321,10 +324,11 @@ def _structured_page_text(img, data, layer=None, page_width_pt=None):
                     "numbers_from_layer": merged_count + sum(
                         1 for source in (first.get("cell_sources") or []) if source[2] == "layer"),
                 }
-            return "", {}
+            return "", {"grid_is_table": grid_is_table}
         if int(first.get("columns", 1) or 1) > 1:
             return ocr_layout.render_markdown(blocks), {
                 "table_reconstructed": False,
+                "grid_is_table": grid_is_table,
                 "columns": int(first["columns"]),
                 "numbers_from_layer": merged_count,
             }
@@ -448,13 +452,21 @@ def _ocr_confidence_acceptable(metrics: dict) -> bool:
     dark_ratio = float(metrics.get("dark_ratio", 0) or 0)
     # خطوط الجدول حبر لا يغطيه صندوق كلمة، فصفحة جدول سليمة تفشل هذا الشرط دائمًا.
     # الشرط غايته كشف قراءة ناقصة للنص، لا بنية الجدول: يُستثنى الجدول المبني.
+    # العتبة 0.6 كانت تُسقط صفحات سليمة: في مسح التفتيش الحبر داخل الكلمات 0.105
+    # إلى 0.797، وصفحة 147 السليمة 0.505، ونموذج 140 0.514، وصفحة العنوان 0.298.
+    # ما يميّز القراءة الساقطة فعلًا هو أن الحبر لم تقع عليه الكلمات أصلًا: الصفحة
+    # نفسها بعد إضاءة غير متساوية وضجيج 0.008 مع 12 كلمة من 157. العتبة 0.05 تفصل
+    # الحالتين بفارق يزيد على عشر مرات، فلا تُعلَّم صفحة سليمة ولا تمرّ صفحة ساقطة.
     table_ok = bool(metrics.get("table_reconstructed"))
-    if (not table_ok) and dark_ratio >= 0.005 and float(metrics.get("ink_coverage", 1) or 0) < 0.6:
+    if (not table_ok) and dark_ratio >= 0.005 and float(metrics.get("ink_coverage", 1) or 0) < _INK_INSIDE_WORDS_MIN:
         return False
     # A table page is no longer rejected on sight: when the grid was rebuilt with
     # rows and columns the text is usable. Only an unreconstructed table stays
     # review-gated, because its cells would arrive merged into one line.
-    if metrics.get("table_detected") and not metrics.get("table_reconstructed"):
+    # إطار الصفحة والنماذج يُقرأ شبكةً في كاشف الحدود، فكان كل نموذج في مسح التفتيش
+    # يُعلَّم «غير مقروء» بلا سبب. الشرط يخصّ جدولًا حقيقيًا فشل بناؤه: الشبكة تُقبل
+    # طاولةً إذا كانت تُفسّر الصفحة (grid_is_table)، وحينها فقط يُشترط بناؤها.
+    if metrics.get("grid_is_table") and not metrics.get("table_reconstructed"):
         return False
     return True
 
