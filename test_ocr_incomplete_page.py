@@ -29,3 +29,34 @@ class IncompletePageTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AcceptanceGateTest(unittest.TestCase):
+    """بوابة القبول: الصفحة السليمة تمرّ، والساقطة تُرفض."""
+
+    HEALTHY = {"mean_confidence": 82.9, "confident_word_ratio": 0.9, "word_count": 157,
+               "dark_ratio": 0.0456, "ink_coverage": 0.505}
+
+    def test_healthy_page_accepted(self):
+        self.assertTrue(main._ocr_confidence_acceptable(dict(self.HEALTHY)))
+
+    def test_title_page_and_form_accepted(self):
+        # صفحة العنوان 0.298 ونموذج 140 نحو 0.48: كانتا تُعلَّمان غير مقروءتين
+        self.assertTrue(main._ocr_confidence_acceptable(dict(self.HEALTHY, ink_coverage=0.298, word_count=18)))
+        self.assertTrue(main._ocr_confidence_acceptable(dict(self.HEALTHY, ink_coverage=0.483, word_count=109)))
+
+    def test_patchy_page_rejected(self):
+        self.assertFalse(main._ocr_confidence_acceptable(
+            {"mean_confidence": 76.5, "confident_word_ratio": 0.4, "word_count": 12,
+             "dark_ratio": 0.0185, "ink_coverage": 0.008}))
+
+    def test_unbuilt_real_table_rejected(self):
+        self.assertFalse(main._ocr_confidence_acceptable(
+            dict(self.HEALTHY, grid_is_table=True, table_reconstructed=False)))
+
+    def test_decorative_grid_is_not_a_table(self):
+        # إطار صفحة: الشبكة لا تُفسّرها، فلا تُشترط طاولة مبنية
+        self.assertTrue(main._ocr_confidence_acceptable(dict(self.HEALTHY, grid_is_table=False)))
+
+    def test_low_confidence_rejected(self):
+        self.assertFalse(main._ocr_confidence_acceptable(dict(self.HEALTHY, mean_confidence=40.0)))
