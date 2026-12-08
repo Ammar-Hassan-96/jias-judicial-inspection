@@ -110,5 +110,65 @@ class BuildCoverage(unittest.TestCase):
             new.unlink()
 
 
+class MissingPartSafety(unittest.TestCase):
+    """نسخة ناقصة جزءًا: لا تُغلَّف للتسليم، وإن وصلت العميل لا تُسقط البرنامج.
+
+    السبب: وصلت العميل نسخة فيها main.py يطلب jias_parts/p23_voice.py والمجلد لا
+    يحويه، فتوقف البرنامج عند الإقلاع (FileNotFoundError) وتعطّل العمل كله.
+    """
+
+    def _copy_without_voice(self, tmp):
+        import shutil
+        app = Path(tmp) / 'app'
+        app.mkdir()
+        shutil.copytree(root / 'jias_parts', app / 'jias_parts')
+        shutil.copy2(root / 'main.py', app / 'main.py')
+        (app / 'jias_parts' / 'p23_voice.py').unlink()
+        return app
+
+    def test_package_zip_names_every_missing_part(self):
+        import tempfile
+        import package_zip
+        self.assertEqual(package_zip.missing_parts(str(root)), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._copy_without_voice(tmp)
+            self.assertEqual(package_zip.missing_parts(str(app)), ['p23_voice'])
+
+    def test_package_zip_refuses_to_build_an_incomplete_copy(self):
+        import tempfile
+        import package_zip
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._copy_without_voice(tmp)
+            target = os.path.join(tmp, 'out.zip')
+            with self.assertRaises(SystemExit):
+                package_zip.pack(str(app), target)
+            self.assertFalse(os.path.exists(target))
+
+    def test_startup_survives_a_missing_voice_part(self):
+        """البرنامج يقلع بلا p23_voice.py، ويقول سببًا واحدًا واضحًا بدل أن يموت."""
+        import shutil
+        import subprocess
+        import tempfile
+        ignore = shutil.ignore_patterns('.git', '__pycache__', 'offline_wheels', 'voice_models',
+                                        'dist', 'build', 'screenshots', 'qa_fixtures', '.venv',
+                                        'runtime', 'ollama', 'offline_ai', 'Tesseract-OCR', '*.log')
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / 'app'
+            shutil.copytree(root, app, ignore=ignore)
+            (app / 'jias_parts' / 'p23_voice.py').unlink()
+            env = dict(os.environ)
+            env.setdefault('JIAS_KEY_STORAGE', 'file')
+            env['JIAS_AUTO_MODEL'] = '0'
+            env['JIAS_DATA_DIR'] = os.path.join(tmp, 'data')   # خزنة جديدة: لا قاعدة قديمة تشوّش النتيجة
+            code = ("import main; print('APP:', bool(main.app)); "
+                    "print('MISSING:', sorted(main.PART_ERRORS))")
+            out = subprocess.run([sys.executable, '-c', code], cwd=str(app), env=env,
+                                 capture_output=True, text=True, timeout=600)
+            self.assertEqual(out.returncode, 0, (out.stdout + out.stderr)[-3000:])
+            self.assertIn('APP: True', out.stdout)
+            self.assertIn("'p23_voice'", out.stdout)
+            self.assertIn('نسخة ناقصة', out.stdout)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
