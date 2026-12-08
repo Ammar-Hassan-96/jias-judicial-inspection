@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import argparse
-import os
 from datetime import datetime
 from pathlib import Path
 
+import jias_paths
 import secure_database
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    default_data = Path(os.environ.get("JIAS_DATA_DIR", Path.home() / "AppData/Local/JIAS/vault"))
+    default_data = Path(jias_paths.data_dir())
     commands = parser.add_subparsers(dest="command", required=True)
     backup = commands.add_parser("backup", help="إنشاء نسخة احتياطية مشفرة وفحصها")
     backup.add_argument("--output", type=Path)
