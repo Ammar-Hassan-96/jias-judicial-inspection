@@ -8,15 +8,15 @@ It works only for the same Windows user on the same computer (the key is tied to
 Close JIAS before running it.
 """
 from __future__ import annotations
-import os, sys
+import sys
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+import jias_paths
 import secure_database
 
 def main(argv=None) -> int:
-    default_appdata = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
-    data_dir = Path(os.path.abspath(os.environ.get("JIAS_DATA_DIR") or os.path.join(default_appdata, "JIAS", "vault")))
+    data_dir = Path(jias_paths.data_dir())
     database = data_dir / "database.db"
     if not database.is_file():
         print("لم أجد خزنة JIAS على هذا الحاسوب في:", data_dir); return 2
