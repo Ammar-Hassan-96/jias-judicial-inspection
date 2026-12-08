@@ -127,3 +127,44 @@ class LayoutReconstructionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GridExplainsPageTest(unittest.TestCase):
+    """شبكة تُقرأ طاولة فقط إذا كانت تُفسّر الصفحة؛ الإطار الزخرفي ليس جدولًا."""
+
+    @staticmethod
+    def _boxes(count, inside):
+        boxes = []
+        for i in range(inside):
+            boxes.append({"x0": 200 + i, "y0": 200 + i, "x1": 260 + i, "y1": 220 + i})
+        for i in range(count - inside):
+            boxes.append({"x0": 30, "y0": 30 + i, "x1": 90, "y1": 50 + i})
+        return boxes
+
+    def test_real_table_passes(self):
+        xs = [100, 400, 700, 1000]
+        ys = [150, 300, 450, 600, 750]
+        self.assertTrue(ocr_layout.grid_explains_page(self._boxes(20, 18), xs, ys))
+
+    def test_decorative_frame_rejected(self):
+        xs = [100, 400, 700, 1000]
+        ys = [150, 300, 450, 600, 750]
+        # إطار يضم ثلاث كلمات من عشرين: بقية الصفحة خارج الشبكة
+        self.assertFalse(ocr_layout.grid_explains_page(self._boxes(20, 3), xs, ys))
+
+    def test_two_row_band_rejected(self):
+        xs = [100, 400, 700]
+        ys = [150, 300, 450]          # دورتان: تُقرأ نصًا لا طاولة
+        self.assertFalse(ocr_layout.grid_explains_page(self._boxes(20, 20), xs, ys))
+
+    def test_no_boxes_rejected(self):
+        self.assertFalse(ocr_layout.grid_explains_page([], [100, 400, 700], [1, 2, 3, 4]))
+
+    def test_build_blocks_falls_back_to_text(self):
+        img = Image.new("L", (1000, 1400), 255)
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([100, 150, 1000, 750], outline=0, width=3)   # إطار فقط
+        boxes = [{"x0": 30, "y0": 900 + i * 30, "x1": 90, "y1": 920 + i * 30, "text": "كلمة"}
+                 for i in range(8)]
+        blocks = ocr_layout.build_blocks(img, boxes)
+        self.assertEqual([b["type"] for b in blocks], ["text"])
