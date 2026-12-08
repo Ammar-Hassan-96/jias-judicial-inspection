@@ -93,12 +93,17 @@ def _transcribe_with_cli(exe, model_path, frames, rate, prompt=""):
         if os.name == "nt":
             kwargs["creationflags"] = 0x08000000        # بلا نافذة سوداء تظهر وتختفي
         proc = subprocess.run(cmd, capture_output=True, timeout=180, **kwargs)
-        out_path = os.path.splitext(wav_path)[0] + ".txt"
+        # whisper.cpp يكتب ملف -otxt باسم «in.wav.txt» (امتداد الملف الأصلي + txt)،
+        # وكنا نبحث عن «in.txt» فلا نجده ونقرأ الخرج القياسي بدلًا منه. الخرج القياسي
+        # يعمل اليوم لأن -np يترك رسائل التشخيص على stderr، لكن أي سطر يخرج على stdout
+        # يدخل خانة المستخدم. نبحث بالاسمين، والملف أولًا لأنه الخرج المقصود.
         text = ""
-        if os.path.isfile(out_path):
-            with open(out_path, "r", encoding="utf-8", errors="strict") as fh:
-                text = fh.read()
-        elif proc.stdout:
+        for out_path in (wav_path + ".txt", os.path.splitext(wav_path)[0] + ".txt"):
+            if os.path.isfile(out_path):
+                with open(out_path, "r", encoding="utf-8", errors="strict") as fh:
+                    text = fh.read()
+                break
+        if not text.strip() and proc.stdout:
             text = proc.stdout.decode("utf-8", errors="strict")
         if proc.returncode != 0 and not text.strip():
             err = (proc.stderr or b"").decode("utf-8", "replace").strip()[-300:]
