@@ -69,14 +69,18 @@ class AsIsApprovalAndCitation(unittest.TestCase):
         self.assertTrue(row["is_active"])
         self.assertTrue(row["eligible_for_analysis"])
 
-    def test_template_is_not_approved_and_not_eligible_for_analysis(self):
+    def test_template_is_approved_on_arrival_but_never_cited_as_law(self):
+        """قرار صاحب البرنامج (٨ ديسمبر ٢٠٢٦): النموذج يُعتمد فور وصوله، ويبقى خارج الاستشهاد كقانون."""
         r = self.client.post("/api/templates/upload", headers=self.h,
                              data={"category": "مذكرات", "target_doc_type": "مذكرة دفاع"},
                              files={"file": ("نموذج مذكرة.docx", b"docx-bytes", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
         self.assertEqual(r.status_code, 200, r.text)
         row = self._ref("نموذج مذكرة.docx")[0]
-        self.assertFalse(row["approved"], "النموذج ليس نصًا قانونيًا فلا يُعتمد تلقائيًا")
-        self.assertFalse(row["eligible_for_analysis"], "النموذج لا يدخل في التحليل والاستشهاد")
+        self.assertTrue(row["approved"], "النموذج يُعتمد فور وصوله بلا زر اعتماد")
+        self.assertTrue(row["eligible_for_generation"], "النموذج يدخل التوليد كقالب")
+        self.assertFalse(row["eligible_for_analysis"], "النموذج لا يدخل التحليل القانوني")
+        self.assertIn("النماذج الاسترشادية", row["eligibility_note"])
+        self.assertNotIn("اعتماد بشري مسجل", row["eligibility_note"])
 
     def test_stub_document_is_never_cited_even_when_approved(self):
         conn = sqlite3.connect(self.main.DB_NAME)
