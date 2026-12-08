@@ -21,7 +21,7 @@ def make_zip(count, text_size, folder="المكتبة القانونية/الق�
     return buf.getvalue()
 
 with c:
-    tok = c.post("/api/vault/setup-or-verify", json={"password": "Synthetic-Zip-2026!"}).json()["token"]
+    tok = c.post("/api/vault/setup-or-verify", json={"password": "Synthetic-Pass-2026!"}).json()["token"]
     h = {"X-Vault-Token": tok}
     before = len(c.get("/api/references/list", headers=h).json()["references"])
 
