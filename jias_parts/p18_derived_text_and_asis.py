@@ -220,12 +220,77 @@ def _reference_deposit_message(saved_count: int, templates: int) -> str:
 _DERIVED_REQUEUE_LOCK = threading.Lock()
 _DERIVED_REQUEUE_LAST = [0.0]
 _DERIVED_REQUEUED_IDS = set()      # كل سجل يُعاد إدخاله مرة واحدة في تشغيل البرنامج
+_DERIVED_REINDEX_LOCK = threading.Lock()
+_DERIVED_REINDEX_TRIED = set()     # سجلات جُرّبت لها إعادة بناء الوحدات في هذا التشغيل
+
+
+def _derived_ready_text(conn, reference_id: int) -> str:
+    """أفضل نص مشتق جاهز لسجل، أو نص فارغ. قراءة فقط."""
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(text,'') FROM reference_derived_text WHERE reference_id=? "
+            "AND status='ready' AND COALESCE(text,'') <> '' ORDER BY id DESC LIMIT 1",
+            (int(reference_id),)).fetchone()
+    except Exception:
+        return ""
+    return str(row[0] or "") if row else ""
+
+
+def _reference_unit_count(conn, reference_id: int) -> int:
+    """عدد وحدات خريطة السجل. صفر يعني أن نصه لم يُفهرس بعد، ولو كان له صف نص مشتق."""
+    try:
+        row = conn.execute("SELECT COUNT(*) FROM reference_units WHERE reference_id=?",
+                           (int(reference_id),)).fetchone()
+    except Exception:
+        return 0
+    return int(row[0] or 0)
+
+
+def _derived_is_complete(conn, reference_id: int) -> bool:
+    """الاشتقاق مكتمل حين يوجد نص جاهز وتحته وحدات خريطة.
+
+    صف النص المشتق وحده ليس دليلًا على أن السجل اشتُق: بعد تفريغ المكتبة أو تعثّر
+    الفهرسة يبقى صف «جاهز» بلا وحدات، وكان يُقرأ كأن العمل تم فلا يُعاد شيء أبدًا.
+    """
+    return bool(_derived_ready_text(conn, reference_id)) and _reference_unit_count(conn, reference_id) > 0
+
+
+def _ensure_reference_units(reference_id: int) -> int:
+    """يبني وحدات السجل من أفضل نص متاح (المخزّن أو المشتق الجاهز)، ويرجّع عددها."""
+    ref_id = int(reference_id)
+    if ref_id <= 0:
+        return 0
+    try:
+        return int(index_reference_from_best_text(ref_id) or 0)
+    except Exception:
+        return 0
 
 
 def _requeue_missing_derived(conn=None) -> int:
-    """يُعيد الطابور للسجلات المستوردة كما هي التي لم يصل نصها بعد، فيُستخرج نصها بلا أي طلب من المستخدم."""
-    if not DERIVED_OCR_ENABLED:
-        return 0
+    """يُعيد الطابور للسجلات المستوردة كما هي التي لم يصل نصها بعد، فيُستخرج نصها بلا أي طلب من المستخدم.
+
+    فحص الوحدات لا يحتاج قارئ OCR ولا ينتظر مهلة إعادة الإدراج: نص جاهز بلا وحدات
+    يُعاد بناء خريطته هنا، وإلا بقي السجل بلا خريطة إلى أن يُفتح البرنامج من جديد.
+    """
+    own = conn is None
+    if own:
+        conn = sqlite3.connect(DB_NAME)
+    try:
+        queued = _requeue_derived_queue(conn) if DERIVED_OCR_ENABLED else 0
+        try:
+            _index_records_without_units(conn=conn)
+        except Exception:
+            pass
+    finally:
+        if own:
+            conn.close()
+    if queued:
+        _ensure_derived_ocr_worker()
+    return queued
+
+
+def _requeue_derived_queue(conn=None) -> int:
+    """إدراج السجلات التي لم يصل نصها في طابور القراءة، مرة كل ٣٠ ثانية على الأكثر."""
     now = time.time()
     with _DERIVED_REQUEUE_LOCK:
         if now - _DERIVED_REQUEUE_LAST[0] < 30:
@@ -235,6 +300,7 @@ def _requeue_missing_derived(conn=None) -> int:
     if own:
         conn = sqlite3.connect(DB_NAME)
     queued = 0
+    ready_without_units = []
     try:
         rows = conn.execute(
             "SELECT id FROM reference_docs WHERE COALESCE(content,'')='' "
@@ -245,7 +311,12 @@ def _requeue_missing_derived(conn=None) -> int:
                 "SELECT status FROM reference_derived_text WHERE reference_id=? ORDER BY id DESC LIMIT 1",
                 (ref_id,)).fetchone()
             status = str(row[0] or "") if row else ""
-            if status in ("ready", "pending"):
+            if status == "ready":
+                # نص جاهز بلا وحدات = لم يُشتق. وحداته تُبنى من النص المحفوظ بعد إغلاق هذا الاتصال.
+                if not _derived_is_complete(conn, ref_id):
+                    ready_without_units.append(ref_id)
+                continue
+            if status == "pending":
                 continue
             if status in ("failed", "no_text", "unsupported", "no_file") and ref_id in _DERIVED_REQUEUED_IDS:
                 continue
@@ -268,20 +339,21 @@ def _requeue_missing_derived(conn=None) -> int:
     finally:
         if own:
             conn.close()
-    if queued:
-        _ensure_derived_ocr_worker()
-    try:
-        _index_records_without_units()
-    except Exception:
-        pass
+    for ref_id in ready_without_units:
+        _ensure_reference_units(ref_id)
     return queued
 
 
-def _index_records_without_units(limit: int = 60) -> int:
-    """سجلات لها نص ولا وحدات لها (استيراد قديم): تُفهرس بلا انتظار أي زر."""
-    conn = None
-    try:
+def _index_records_without_units(limit: int = 60, conn=None) -> int:
+    """سجلات لها نص ولا وحدات لها (استيراد قديم): تُفهرس بلا انتظار أي زر.
+
+    تُقبل وصلة مفتوحة من المستدعي: فتح وصلة SQLCipher جديدة يكلّف نحو عُشر الثانية،
+    ولا معنى لأن يدفعها المستخدم في كل فتح للمكتبة.
+    """
+    own = conn is None
+    if own:
         conn = sqlite3.connect(DB_NAME)
+    try:
         rows = conn.execute(
             "SELECT r.id FROM reference_docs r WHERE "
             "(COALESCE(r.content,'') <> '' OR EXISTS (SELECT 1 FROM reference_derived_text d "
@@ -291,7 +363,7 @@ def _index_records_without_units(limit: int = 60) -> int:
     except Exception:
         return 0
     finally:
-        if conn is not None:
+        if own:
             conn.close()
     done = 0
     for (ref_id,) in rows:
@@ -330,6 +402,24 @@ def _derived_search_texts(conn) -> dict:
 _DERIVED_FAILED_STATES = ("failed", "no_text", "unsupported", "no_file")
 
 
+def _index_text_on_connection(conn, reference_id: int, text: str) -> int:
+    """يبني وحدات السجل ونص بحثه على نفس الوصلة التي كُتب عليها النص.
+
+    النص ووحداته يُحفظان معًا أو لا يُحفظان: لا لحظة يظهر فيها الصف «جاهزًا» بلا خريطة.
+    """
+    ref_id = int(reference_id)
+    if not str(text or "").strip():
+        return 0
+    row = conn.execute(
+        "SELECT COALESCE(doc_code,''), COALESCE(title,''), COALESCE(folder_path,'') "
+        "FROM reference_docs WHERE id=?", (ref_id,)).fetchone()
+    if not row:
+        return 0
+    conn.execute("UPDATE reference_docs SET search_blob=? WHERE id=?",
+                 (_library_search_blob(row[0], row[1], row[2], text), ref_id))
+    return int(store_reference_units(conn, ref_id, text) or 0)
+
+
 def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> None:
     """يحدّث نص السجل المشتق، ويسقط الاعتماد التلقائي لأي ملف لم يُستخرج نصه.
 
@@ -337,6 +427,8 @@ def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> N
     فإن فشل الاستخراج سقط الاعتماد، وإن نجح بعد إعادة المحاولة عاد.
     """
     conn = sqlite3.connect(DB_NAME)
+    reference_id = 0
+    previous = ""
     try:
         row = conn.execute(
             "SELECT reference_id, status FROM reference_derived_text WHERE id=?", (row_id,)).fetchone()
@@ -348,11 +440,6 @@ def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> N
              _norm_search_text(text) if text else "",
              datetime.now().isoformat(timespec="seconds"), row_id))
         if reference_id:
-            if status == "ready":
-                try:
-                    index_reference_from_best_text(reference_id)   # وحدات وخريطة من النص الذي وصل
-                except Exception:
-                    pass
             if status in _DERIVED_FAILED_STATES:
                 conn.execute(
                     "UPDATE reference_docs SET is_approved=0 WHERE id=? AND COALESCE(import_mode,'')='as-is'",
@@ -361,6 +448,10 @@ def _derived_mark(row_id: int, status: str, note: str = "", text: str = "") -> N
                 conn.execute(
                     "UPDATE reference_docs SET is_approved=1 WHERE id=? AND COALESCE(import_mode,'')='as-is'",
                     (reference_id,))
+            if status == "ready":
+                # الوحدات تُبنى قبل الحفظ وعلى نفس الوصلة: الفهرسة على وصلة ثانية كانت تقرأ
+                # الصف قبل حفظه فتجد نصًا فارغًا وترجع بلا وحدات، ويبقى الصف «جاهزًا» بلا خريطة.
+                _index_text_on_connection(conn, reference_id, text)
         conn.commit()
     finally:
         conn.close()
@@ -378,10 +469,27 @@ def _derived_ocr_once(limit: int = 1) -> int:
             "SELECT d.id, d.reference_id, d.filename, s.file_bytes "
             "FROM reference_derived_text d LEFT JOIN reference_sources s ON s.id = d.source_id "
             "WHERE d.status IN ('pending','retry') ORDER BY d.id LIMIT ?", (max(1, int(limit)),)).fetchall()
+        try:
+            # نص جاهز بلا وحدات: يُعاد بناء وحداته من النص المحفوظ، بلا قراءة ملف ولا OCR.
+            stale = [int(r[0]) for r in conn.execute(
+                "SELECT DISTINCT d.reference_id FROM reference_derived_text d "
+                "WHERE d.status='ready' AND COALESCE(d.text,'') <> '' "
+                "AND NOT EXISTS (SELECT 1 FROM reference_units u WHERE u.reference_id=d.reference_id) "
+                "ORDER BY d.id LIMIT ?", (max(1, int(limit)),)).fetchall()]
+        except Exception:
+            stale = []
     finally:
         conn.close()
+    rebuilt = 0
+    for ref_id in stale:
+        with _DERIVED_REINDEX_LOCK:
+            if ref_id in _DERIVED_REINDEX_TRIED:
+                continue        # جُرّبت في هذا التشغيل: لا دوران بلا نهاية على نص أقصر من وحدة
+            _DERIVED_REINDEX_TRIED.add(ref_id)
+        if _ensure_reference_units(ref_id):
+            rebuilt += 1
     if not rows:
-        return 0
+        return rebuilt
     handled = 0
     ocr_skipped = 0
     ocr_down = False
@@ -421,7 +529,7 @@ def _derived_ocr_once(limit: int = 1) -> int:
     if ocr_skipped and ocr_skipped == handled:
         # لا شيء غير الصور في هذه الجولة: نمنح الطابور راحة بدل الدوران بلا نهاية
         _DERIVED_OCR_PAUSE_UNTIL[0] = time.time() + DERIVED_OCR_PAUSE_SECONDS
-    return handled
+    return handled + rebuilt
 
 
 def _derived_ocr_loop() -> None:
@@ -447,9 +555,71 @@ def _ensure_derived_ocr_worker() -> None:
         _DERIVED_OCR_THREAD = worker
 
 
+def _queue_derived_for_reference(reference_id: int) -> bool:
+    """يضع سجلًا مستوردًا كما هو، بلا نص وبلا صف مشتق، في الطابور مرة واحدة في التشغيل."""
+    ref_id = int(reference_id)
+    if ref_id <= 0 or ref_id in _DERIVED_REQUEUED_IDS:
+        return False
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        doc = conn.execute(
+            "SELECT COALESCE(content,''), COALESCE(import_mode,'') FROM reference_docs WHERE id=?",
+            (ref_id,)).fetchone()
+        if not doc or str(doc[0] or "").strip() or str(doc[1] or "") != "as-is":
+            return False
+        source = conn.execute(
+            "SELECT id, filename FROM reference_sources WHERE reference_id=? ORDER BY id DESC LIMIT 1",
+            (ref_id,)).fetchone()
+        if not source:
+            return False
+        _DERIVED_REQUEUED_IDS.add(ref_id)
+        _derived_queue(conn, ref_id, int(source[0]), str(source[1] or ""))
+        conn.commit()
+    finally:
+        conn.close()
+    _ensure_derived_ocr_worker()
+    return True
+
+
+def _heal_derived_reference(reference_id: int) -> None:
+    """يصلح حالة الاشتقاق قبل عرضها، فلا تُعرض حالة كاذبة ولا يبقى سجل بلا نص.
+
+    نص جاهز بلا وحدات يُعاد بناء خريطته؛ وسجل مستورد كما هو بلا صف نص أصلًا
+    (بعد تفريغ المكتبة وإعادة الإيداع) يُدخل الطابور مرة واحدة.
+    """
+    ref_id = int(reference_id)
+    if ref_id <= 0:
+        return
+    conn = sqlite3.connect(DB_NAME)
+    try:
+        text = _derived_ready_text(conn, ref_id)
+        units = _reference_unit_count(conn, ref_id)
+        rows = conn.execute("SELECT COUNT(*) FROM reference_derived_text WHERE reference_id=?",
+                            (ref_id,)).fetchone()
+        doc = conn.execute(
+            "SELECT COALESCE(content,''), COALESCE(import_mode,''), "
+            "(SELECT COUNT(*) FROM reference_sources s WHERE s.reference_id=r.id) "
+            "FROM reference_docs r WHERE r.id=?", (ref_id,)).fetchone()
+    finally:
+        conn.close()
+    if text:
+        if units == 0:
+            _ensure_reference_units(ref_id)
+        return
+    if not doc or str(doc[0] or "").strip() or str(doc[1] or "") != "as-is":
+        return
+    if int(rows[0] or 0) or not int(doc[2] or 0):
+        return
+    _queue_derived_for_reference(ref_id)
+
+
 @app.get("/api/references/{ref_id}/derived-text")
 def get_derived_text(ref_id: int):
-    """حالة النص المشتق لسجل: للبحث فقط، وليس نص المرجع."""
+    """حالة النص المشتق لسجل: للبحث فقط، وليس نص المرجع.
+
+    الحالة تُصلَح قبل عرضها: صف جاهز بلا وحدات يُعاد بناء وحداته، وسجل بلا صف يُدخل الطابور.
+    """
+    _heal_derived_reference(ref_id)
     return _derived_text_for_reference(ref_id)
 
 
