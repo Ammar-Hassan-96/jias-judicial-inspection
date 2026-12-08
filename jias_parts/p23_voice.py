@@ -13,6 +13,7 @@ import wave
 import voice_commands
 
 VOICE_MAX_SECONDS = 30          # مقطع أطول من هذا يُرفض: البحث الصوتي جملة لا محاضرة
+VOICE_DICTATE_MAX_SECONDS = 60  # الإملاء جملة كاملة داخل خانة، فيُسمح بمقطع أطول من أمر البحث
 VOICE_IDLE_UNLOAD_SECONDS = 120  # بعدها يُفرَّغ الموديل من الذاكرة
 VOICE_SAMPLE_RATE = 16000
 
@@ -21,7 +22,11 @@ VOICE_SAMPLE_RATE = 16000
 # بايثون 3.15 على ويندوز ليس لكل مكتباته ملفات جاهزة، فتثبيت faster-whisper يفشل بالبناء من المصدر.
 VOICE_ENGINE_DIR = "voice_engine"
 VOICE_CLI_NAMES = ("whisper-cli.exe", "whisper-cli", "main.exe", "main")
-VOICE_CLI_MODELS = ("ggml-small-q5_1.bin", "ggml-small.bin", "ggml-medium-q5_0.bin",
+# الأقوى أولًا: من يضع نموذجًا أدق في المجلد يحصل عليه تلقائيًا، بلا تعديل كود.
+# (كان small أولًا، فمن يضيف large-v3-turbo بجانبه يظل يستخدم small ولا يدري.)
+VOICE_CLI_MODELS = ("ggml-large-v3-turbo-q5_0.bin", "ggml-large-v3-turbo-q8_0.bin",
+                    "ggml-medium-q5_0.bin", "ggml-medium-q8_0.bin",
+                    "ggml-small-q5_1.bin", "ggml-small.bin",
                     "ggml-base.bin", "ggml-tiny.bin")
 
 _voice_state = {"model": None, "name": "", "last_used": 0.0, "loads": 0, "last_seconds": None, "error": ""}
@@ -117,9 +122,9 @@ def voice_vocabulary(conn=None):
     # كلمات أساسية + عبارات: التصحيح يعمل كلمة بكلمة، فالعبارة وحدها لا تكفي.
     words = ["القضية", "المذكرة", "المكاتبة", "الملف", "القاضي", "التفتيش", "النيابة", "الحكم", "الطعن",
              "المادة", "البند", "الإحصاء", "الترقية", "النموذج", "الحيثيات", "الفحص", "الطلب", "الشكوى",
-             "التفتيش القضائي", "النيابة الإدارية", "حيثيات", "الحكم", "الطعن", "المذكرة", "المكاتبة",
+             "التفتيش القضائي", "النيابة الإدارية",
              "تقرير الترقية", "الدرجة الممتازة", "النماذج", "نموذج الفحص الفني", "قانون السلطة القضائية",
-             "المادة", "البند", "القضية", "ملف التفتيش", "الإحصاء الشهري",
+             "ملف التفتيش", "الإحصاء الشهري",
              # أفعال الأوامر نفسها: بلا تمريرها كان «عدل تاريخ المكاتبة» يُسمع «عد التريخ المكاتبة»
              # فيُقرأ سؤالًا لا أمر تعديل (قياس على 8 تسجيلات: صار يُسمع صحيحًا بعد إضافتها).
              "عدل", "احذف", "أضف", "افتح", "ابحث", "هات", "تاريخ", "رقم"]
@@ -133,10 +138,16 @@ def voice_vocabulary(conn=None):
                     words.extend(w for w in str(title).split() if len(w) >= 4)
     except Exception:
         pass
-    return words
+    # بلا تكرار: البادئة تُمرَّر كـ prompt لسياق نصّي محدود (448 رمزًا)، والتكرار يأكل منه بلا فائدة.
+    seen, unique = set(), []
+    for w in words:
+        if w and w not in seen:
+            seen.add(w)
+            unique.append(w)
+    return unique
 
 
-def _decode_wav(raw: bytes):
+def _decode_wav(raw: bytes, max_seconds: int = VOICE_MAX_SECONDS):
     """يرجع (pcm float list، مدة بالثواني). يرفض ما ليس WAV واضحًا."""
     with wave.open(io.BytesIO(raw)) as w:
         if w.getnchannels() != 1:
@@ -145,8 +156,8 @@ def _decode_wav(raw: bytes):
         seconds = nframes / float(rate or 1)
         if seconds <= 0.3:
             raise ValueError("التسجيل قصير جدًا.")
-        if seconds > VOICE_MAX_SECONDS:
-            raise ValueError(f"التسجيل أطول من {VOICE_MAX_SECONDS} ثانية.")
+        if seconds > max_seconds:
+            raise ValueError(f"التسجيل أطول من {max_seconds} ثانية.")
         frames = w.readframes(nframes)
     return frames, rate, seconds
 
@@ -190,7 +201,7 @@ def voice_status():
     return {"available": ok, "reason": why, "loaded": _voice_state["model"] is not None,
             "engine": voice_engine_name(), "model": _voice_state["name"], "loads": _voice_state["loads"],
             "last_seconds": _voice_state["last_seconds"],
-            "max_seconds": VOICE_MAX_SECONDS,
+            "max_seconds": VOICE_MAX_SECONDS, "dictate_max_seconds": VOICE_DICTATE_MAX_SECONDS,
             "note": "التعرف على الصوت يعمل على هذا الجهاز فقط؛ لا يُرسل أي صوت إلى أي مكان."}
 
 
@@ -200,6 +211,7 @@ async def voice_transcribe(request: Request):
         body = await request.json()
     except Exception as exc:
         raise HTTPException(status_code=400, detail="بيانات غير صحيحة.") from exc
+    mode = str(body.get("mode", "") or "").strip().lower()
     audio_b64 = str(body.get("audio", "") or "")
     if not audio_b64:
         raise HTTPException(status_code=422, detail="لا يوجد تسجيل.")
@@ -210,7 +222,7 @@ async def voice_transcribe(request: Request):
         raise HTTPException(status_code=503, detail=why)
     try:
         raw = base64.b64decode(audio_b64.split(",")[-1])
-        frames, rate, seconds = _decode_wav(raw)
+        frames, rate, seconds = _decode_wav(raw, VOICE_DICTATE_MAX_SECONDS if mode == "dictate" else VOICE_MAX_SECONDS)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
@@ -242,6 +254,12 @@ async def voice_transcribe(request: Request):
         raise HTTPException(status_code=500, detail="تعذر تفريغ التسجيل.") from exc
     _voice_state["last_used"] = time.time()
     _voice_state["last_seconds"] = round(time.time() - t0, 2)
+    if mode == "dictate":
+        # الإملاء لا يُفسَّر كأمر ولا تُصحَّح مصطلحاته: ما سُمع يُكتب كما سُمع،
+        # وأوامر الإضافة والتعديل مكانها لوحة المساعد وحدها.
+        return {"transcript": transcript, "mode": "dictate", "read_only": True,
+                "seconds": round(time.time() - t0, 2), "audio_seconds": round(seconds, 2),
+                "model": _voice_state["name"], "max_seconds": VOICE_DICTATE_MAX_SECONDS}
     parsed = voice_commands.parse(transcript, voice_vocabulary())
     return {"transcript": transcript, "parsed": parsed, "describe": voice_commands.describe(parsed),
             "seconds": round(time.time() - t0, 2), "audio_seconds": round(seconds, 2),
