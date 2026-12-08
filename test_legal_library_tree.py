@@ -39,7 +39,7 @@ out = {}
 LAW_BYTES = ("المادة الأولى: يسري هذا القانون على القضاة. " * 20).encode("utf-8")
 
 with c:
-    tok = c.post("/api/vault/setup-or-verify", json={"password": "Synthetic-Library-2026!"}).json()["token"]
+    tok = c.post("/api/vault/setup-or-verify", json={"password": "Synthetic-Pass-2026!"}).json()["token"]
     h = {"X-Vault-Token": tok}
     out["baseline"] = len(c.get("/api/references/list", headers=h).json()["references"])   # المرجع المزروع مع البرنامج قبل أي رفع
     buf = io.BytesIO()
