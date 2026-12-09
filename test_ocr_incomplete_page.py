@@ -149,3 +149,33 @@ class TokenFilterTest(unittest.TestCase):
         self.assertFalse(main._has_letter("................"))
         self.assertFalse(main._has_letter("-—/()"))
         self.assertFalse(main._has_letter("٢٠٢٤"))
+
+
+class SparseFormGateTest(unittest.TestCase):
+    """نموذج متناثر النص يُحكم بحبره، لا بثقة نقاطه؛ والقراءة الرديئة تبقى مردودة."""
+
+    def test_sparse_forms_pass(self):
+        for words, ratio, conf, ink in ((14, 0.571, 55.5, 0.181),
+                                        (21, 0.619, 64.3, 0.167),
+                                        (58, 0.810, 72.9, 0.260)):
+            self.assertTrue(main._ocr_confidence_acceptable(
+                {"mean_confidence": conf, "confident_word_ratio": ratio, "word_count": words,
+                 "dark_ratio": 0.03, "ink_coverage": ink}), words)
+
+    def test_patchy_page_still_rejected(self):
+        # 12 كلمة، 5 واثقة، لكن الحبر لم يُقرأ: 0.008
+        self.assertFalse(main._ocr_confidence_acceptable(
+            {"mean_confidence": 76.5, "confident_word_ratio": 0.4, "word_count": 12,
+             "dark_ratio": 0.0185, "ink_coverage": 0.008}))
+
+    def test_signature_read_still_rejected(self):
+        # توقيع: 4 كلمات، حبر 0.156 (يشبه النموذج)، ثقة 59.5، كلمتان واثقتان
+        self.assertFalse(main._ocr_confidence_acceptable(
+            {"mean_confidence": 59.5, "confident_word_ratio": 0.5, "word_count": 4,
+             "dark_ratio": 0.0517, "ink_coverage": 0.156}))
+
+    def test_ink_without_confident_words_rejected(self):
+        # حبر سليم لكن ثلاث كلمات واثقة فقط: ليس نموذجًا مقروءًا
+        self.assertFalse(main._ocr_confidence_acceptable(
+            {"mean_confidence": 60.0, "confident_word_ratio": 0.3, "word_count": 10,
+             "dark_ratio": 0.03, "ink_coverage": 0.2}))
