@@ -429,6 +429,11 @@ _SHORT_PAGE_CONFIDENT_MIN = 3
 # صفحة طويلة: عدد كبير من الكلمات الواثقة يغني عن نسبة الكلمات.
 _LONG_PAGE_CONFIDENT_WORDS = 100
 _LONG_PAGE_CONFIDENCE_MIN = 70.0
+# نموذج متناثر النص: يُحكم بحبره لا بثقته، لأن نقاط الحقول تُسقط الثقة وحدها.
+_SPARSE_PAGE_WORDS = 100
+_SPARSE_PAGE_CONFIDENT_MIN = 5
+_SPARSE_PAGE_CONFIDENCE_MIN = 50.0
+_SPARSE_PAGE_INK_MIN = 0.10
 
 def _page_text_maybe_incomplete(metrics: dict) -> bool:
     """صفحة فيها حبر ظاهر لم تقع عليه الكلمات المقروءة: النص ناقص ولو بدا نصًا.
@@ -465,7 +470,16 @@ def _ocr_confidence_acceptable(metrics: dict) -> bool:
     # ثقة 74.7، ونسبتها 0.793. ما يُرفض يبقى مرفوضًا: صفحتان خاليتان، وثلاث
     # قراءات توقيع قصيرة، وصفحة 147 المضطربة (0.008 حبر)، وصفحة كلمتين.
     long_page_ok = confident_words >= _LONG_PAGE_CONFIDENT_WORDS and confidence >= _LONG_PAGE_CONFIDENCE_MIN
-    if confidence < 75.0 and not long_page_ok:
+    # نموذج متناثر النص: قليل الكلمات، لكن حبره داخل كلماته كما في أي صفحة سليمة.
+    # العتبة على الحبر لا على الثقة: الصفحة السليمة 0.167 و0.181 و0.26، والصفحة
+    # المضطربة 0.008، وصفحات المسح الخالية 0.0. ولأن قراءة التوقيع في المسح فيها
+    # حبر 0.156 إلى 0.171، لا يكفي الحبر وحده: يُشترط خمس كلمات واثقة وثقة 50،
+    # وقراءات التوقيع 2 و4 كلمات بثقة 28 و59.5 وكلمتان واثقتان.
+    sparse_form_ok = (words < _SPARSE_PAGE_WORDS
+                      and confident_words >= _SPARSE_PAGE_CONFIDENT_MIN
+                      and confidence >= _SPARSE_PAGE_CONFIDENCE_MIN
+                      and float(metrics.get("ink_coverage", 0) or 0) >= _SPARSE_PAGE_INK_MIN)
+    if confidence < 75.0 and not (long_page_ok or sparse_form_ok):
         return False
     if words < _SHORT_PAGE_WORDS:
         # صفحة قصيرة (صفحة باب، أو صفحة أخيرة بخاتم): كلمة واحدة مردودة تُسقط النسبة
