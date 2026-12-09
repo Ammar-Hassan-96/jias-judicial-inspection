@@ -368,7 +368,10 @@ def _ocr_image_with_confidence(img_bytes: bytes, layer=None, page_width_pt=None)
                 current_words = []
             current_key = key
             current_words.append(word)
-            confidences.append(confidence)
+            # الثقة تُحسب على الكلمات وحدها: نقاط الحقول وسطّر الترقيم ليست كلمات،
+            # وكانت تُسقط ثقة النماذج السليمة (صفحة 138: 22 كلمة وثقة 58.6).
+            if _has_letter(word):
+                confidences.append(confidence)
             try:
                 word_boxes.append((int(data["left"][index]), int(data["top"][index]),
                                    int(data["width"][index]), int(data["height"][index])))
@@ -500,6 +503,13 @@ def _ocr_image(img_bytes: bytes) -> str:
 
 _ARABIC_PRESENTATION_FORMS = re.compile(r"[\uFB50-\uFDFF\uFE70-\uFEFF]")
 _ARABIC_LETTERS = re.compile(r"[\u0621-\u064A]")
+def _has_letter(word: str) -> bool:
+    """هل في الكلمة حرف؟ النقاط والشرطات والأرقام وحدها ليست كلمة تُقاس ثقتها.
+
+    النقاط التي تقود إلى رقم صفحة في النماذج كانت تُسقط ثقة الصفحة السليمة، فتُحسب
+    الثقة على ما فيه حرف فقط. الأرقام وحدها ليست حروفًا، فسطر أرقام لا يُعدّ كلمة.
+    """
+    return any(ch.isalpha() for ch in (word or ""))
 _PRIVATE_OR_REPLACEMENT = re.compile(r"[\uE000-\uF8FF\uFFFD\x00]")
 _PDF_CONTROL_CHARS = re.compile(r"[\x01-\x08\x0B\x0C\x0E-\x1F]")
 PDF_MAX_PAGES = int(os.environ.get("JIAS_PDF_MAX_PAGES", "3000"))
