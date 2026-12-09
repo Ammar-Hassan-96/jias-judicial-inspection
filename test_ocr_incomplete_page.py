@@ -119,3 +119,33 @@ class LongPageGateTest(unittest.TestCase):
         self.assertFalse(main._ocr_confidence_acceptable(
             {"mean_confidence": 69.0, "confident_word_ratio": 0.9, "word_count": 300,
              "dark_ratio": 0.05, "ink_coverage": 0.5}))
+
+
+class TokenFilterTest(unittest.TestCase):
+    """الثقة تُحسب على الكلمات لا على نقاط الحقول."""
+
+    @staticmethod
+    def _page(tokens, size=(1200, 700)):
+        from PIL import Image, ImageDraw
+        img = Image.new("L", size, 255)
+        draw = ImageDraw.Draw(img)
+        y = 40
+        for text, conf in tokens:
+            draw.text((60, y), text, fill=0)
+            y += 60
+        return img
+
+    def test_dot_tokens_are_not_words(self):
+        import io
+        img = self._page([("................", 30), ("................", 25)])
+        buf = io.BytesIO(); img.save(buf, format="PNG")
+        text, metrics = main._ocr_image_with_confidence(buf.getvalue())
+        self.assertEqual(int(metrics.get("word_count") or 0), 0)
+
+    def test_token_rule(self):
+        # كلمة فيها حرف عربي أو لاتيني تُحسب؛ النقاط والشرطات والأرقام وحدها لا
+        self.assertTrue(main._has_letter("نيابة"))
+        self.assertTrue(main._has_letter("Abc"))
+        self.assertFalse(main._has_letter("................"))
+        self.assertFalse(main._has_letter("-—/()"))
+        self.assertFalse(main._has_letter("٢٠٢٤"))
