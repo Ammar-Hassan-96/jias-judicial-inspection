@@ -19,6 +19,7 @@ echo  5  Vault backup
 echo  6  Install the runtime requirements, once, needs internet
 echo  7  Run and open the program on your phone or tablet, same Wi-Fi network
 echo  8  Run local AI from the bundled package, no internet
+echo  9  Install or update everything at once (install_vX.bat)
 echo  0  Exit
 echo.
 set "CHOICE="
@@ -32,6 +33,7 @@ if "%CHOICE%"=="5" goto backup
 if "%CHOICE%"=="6" goto reqs
 if "%CHOICE%"=="7" goto wifi
 if "%CHOICE%"=="8" goto aioffline
+if "%CHOICE%"=="9" goto installupdate
 if "%CHOICE%"=="0" goto end
 echo Unknown choice. Enter a number from the list.
 timeout /t 2 >nul
@@ -80,6 +82,10 @@ echo I will run the requirements install now; it needs internet once.
 echo.
 pause
 call "%~dp0Install_Requirements.cmd"
+goto menu
+
+:installupdate
+call "%~dp0install_vX.bat" /all
 goto menu
 
 :end
