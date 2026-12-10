@@ -60,7 +60,7 @@ if exist "%~dp0Tesseract-OCR\tesseract.exe" (
 )
 if defined TESS (
   set "TESSVER="
-  for /f "tokens=*" %%v in ('"!TESS!" --version 2^>^&1') do if not defined TESSVER set "TESSVER=%%v"
+  for /f "tokens=*" %%v in ('""!TESS!" --version" 2^>^&1') do if not defined TESSVER set "TESSVER=%%v"
   echo     program found: !TESSVER!
   set "TESSOK=1"
   "!TESS!" --list-langs 2>nul | findstr /i /c:"ara" >nul

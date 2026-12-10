@@ -84,12 +84,14 @@ def _prepare_tesseract():
                 exact_arabic = os.path.join(data_dir, "ara.traineddata")
             if os.path.isfile(exact_arabic):
                 short_data_dir = _short_windows_path(data_dir)
-                if not short_data_dir.isascii() or any(ch.isspace() for ch in short_data_dir):
-                    raise HTTPException(status_code=503, detail="تعذر تجهيز مسار بيانات OCR العربي باسم Windows قصير؛ تحقق من تفعيل الأسماء القصيرة للمجلد المحلي.")
+                if not short_data_dir.isascii():
+                    raise HTTPException(status_code=503, detail="تعذر تجهيز مسار بيانات OCR العربي: المسار يحوي حروفًا غير لاتينية لا يقرأها Tesseract. انقل مجلد البيانات إلى مسار لاتيني.")
                 # pytesseract uses POSIX shlex for get_languages(), where Windows
                 # backslashes become escapes. Forward slashes survive both its
-                # language probe and Windows Tesseract invocation.
-                _OCR_TESSDATA_CONFIG = f"--tessdata-dir {short_data_dir.replace(os.sep, '/')}"
+                # language probe and Windows Tesseract invocation. The path is quoted:
+                # shlex splits on spaces, and a Windows user name like "Gigabyte HP"
+                # would otherwise cut the path in half and Tesseract would find no language.
+                _OCR_TESSDATA_CONFIG = '--tessdata-dir "%s"' % short_data_dir.replace(os.sep, '/')
                 break
         if not _OCR_TESSDATA_CONFIG:
             # حزمة العربية تُسلَّم مع البرنامج في offline_ocr، فلا يحتاج جهاز العميل إنترنت
@@ -104,7 +106,9 @@ def _prepare_tesseract():
                         or os.path.getsize(bundled_target) != os.path.getsize(bundled_ara)):
                     shutil.copy2(bundled_ara, bundled_target)
                 bundled_short = _short_windows_path(bundled_dir)
-                _OCR_TESSDATA_CONFIG = f"--tessdata-dir {bundled_short.replace(os.sep, '/')}"
+                # Quoted for the same reason as above: shlex splits on spaces, and
+                # %LOCALAPPDATA% carries the Windows user name.
+                _OCR_TESSDATA_CONFIG = '--tessdata-dir "%s"' % bundled_short.replace(os.sep, '/')
         try:
             langs = pytesseract.get_languages(config=_OCR_TESSDATA_CONFIG)
         except Exception:

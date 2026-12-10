@@ -28,7 +28,7 @@ def _font(size):
 
 
 def _boxes_from_tesseract(img):
-    data = pytesseract.image_to_data(img, lang="ara", config="--oem 1 --psm 3 --tessdata-dir " + TESSDATA,
+    data = pytesseract.image_to_data(img, lang="ara", config='--oem 1 --psm 3 --tessdata-dir "%s"' % TESSDATA,
                                      output_type=pytesseract.Output.DICT)
     boxes = []
     for i, word in enumerate(data["text"]):

@@ -44,8 +44,10 @@ goto :fail
 :deps_ok
 
 rem Build start time: the exe must be newer than this, or the build proves nothing.
-for /f "usebackq delims=" %%t in (`"%JIAS_PYTHON%" -c "import time;print(int(time.time()))"`) do set "BUILD_START=%%t"
-if not defined BUILD_START (
+rem Written to a file by the interpreter itself, never read back through for /f: a path
+rem with a space (C:\Users\Gigabyte HP\...) breaks inside a quoted for /f command.
+"%JIAS_PYTHON%" -c "import time;open('jias_build_start.txt','w').write(str(int(time.time())))"
+if not exist "jias_build_start.txt" (
   echo [STOP] Could not record the build start time. Nothing was built.
   goto :fail
 )
@@ -144,7 +146,7 @@ for %%I in ("dist\JIAS\icon.ico") do echo       icon.ico in dist\JIAS: %%~zI byt
 "%JIAS_PYTHON%" -c "import hashlib;print('      icon.ico sha256 in dist:', hashlib.sha256(open(r'dist\JIAS\icon.ico','rb').read()).hexdigest())"
 
 echo [7/8] proving the exe in dist is the one this build wrote
-"%JIAS_PYTHON%" verify_build_output.py "dist\JIAS\JIAS.exe" "%BUILD_START%"
+"%JIAS_PYTHON%" verify_build_output.py "dist\JIAS\JIAS.exe"
 if errorlevel 1 (
   echo [STOP] The exe in dist is missing or older than this build. Do not ship it.
   goto :fail
@@ -159,7 +161,7 @@ if errorlevel 1 (
 
 echo.
 echo [8/8] final proof of the file you are shipping:
-"%JIAS_PYTHON%" verify_build_output.py "dist\JIAS\JIAS.exe" "%BUILD_START%"
+"%JIAS_PYTHON%" verify_build_output.py "dist\JIAS\JIAS.exe"
 if errorlevel 1 (
   echo [STOP] The final proof failed. Do not ship this folder.
   goto :fail
