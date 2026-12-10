@@ -60,6 +60,7 @@ function requireSavedPromoScope() {
 }
 
 function switchPromoStep(stepId) {
+    if (typeof renderPromoFiles === "function") setTimeout(renderPromoFiles, 0);
     promoStepButtons.forEach(btn => {
         btn.classList.toggle("active-promo-tab", btn.getAttribute("data-step") === stepId);
     });
@@ -170,6 +171,7 @@ if (promoExistingSelect) {
         const ws = await res.json();
 
         activePromoWorkspaceId = ws.id;
+        if (typeof renderPromoFiles === "function") renderPromoFiles();
         promoScopeDirty = false;
         promoFinalized = ws.status === "معتمد نهائياً";
         promoReportRevision = ws.report_revision || "";
@@ -239,6 +241,7 @@ if (btnSavePromoWorkspace) {
             showApiError(res);
         } else if (res.ok) {
             activePromoWorkspaceId = data.workspace_id;
+            if (typeof renderPromoFiles === "function") renderPromoFiles();
             invalidatePromoProject();
             document.getElementById("promo-cases-quota-inline").value = quota;
             promoWorkspaceStatus.textContent = `مساحة العمل المفتوحة: ${name}`;
@@ -854,6 +857,7 @@ async function renderPromoFiles() {
     const files = data.files || [];
     panel.style.display = "block";
     panel.innerHTML = `<h4>📎 ملفات هذا التقرير، محفوظة داخل الخزنة</h4>` +
+        `<div style="margin:4px 0 10px;"><button type="button" class="btn-secondary-outline" id="promo-ws-delete">حذف مساحة العمل بالكامل</button></div>` +
         (files.length ? "" : `<p style="color:#6c7a80;">لا ملفات محفوظة بعد. كل كشف يُودع من الآن يُحفظ هنا: يُفتح ويُستبدل ويُحذف.</p>`) +
         files.map(f => `<div class="health-item" style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;">
             <span>${esc(f.filename)} <small style="color:#6c7a80;">(${Math.max(1, Math.round((f.byte_size || 0) / 1024))} كيلوبايت)</small></span>
@@ -862,7 +866,7 @@ async function renderPromoFiles() {
               <button type="button" class="btn-secondary-outline" data-replace="${f.id}">استبدال</button>
               <button type="button" class="btn-secondary-outline" data-del="${f.id}">حذف</button>
             </span></div>`).join("") +
-        `<div style="margin-top:10px;"><button type="button" class="btn-secondary-outline" id="promo-ws-delete">حذف مساحة العمل بالكامل</button></div>`;
+        "";
     panel.querySelectorAll("[data-open]").forEach(btn => btn.addEventListener("click", () => {
         window.open(`/api/promotions/workspaces/${activePromoWorkspaceId}/files/${btn.dataset.open}`, "_blank");
     }));
