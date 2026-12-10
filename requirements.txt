@@ -1,4 +1,8 @@
-# Python 3.13, Windows x64. Install only inside the project's .venv.
+# Python 3.10 to 3.14, Windows x64 (64-bit). Install only inside the project's .venv.
+# The packages with a compiled core are ranges, not exact pins, and pip is told to take
+# them as prebuilt wheels only (--only-binary in Install_Requirements.cmd). An exact pin
+# whose only wheel is cp313 made pip downgrade numpy on a 3.14 machine, find no wheel,
+# and try to build it from source, which cannot work without a compiler.
 fastapi>=0.120,<1
 uvicorn>=0.30,<1
 python-multipart>=0.0.9,<1
@@ -8,7 +12,7 @@ python-docx>=1.1,<2
 httpx>=0.27,<1
 pytesseract>=0.3.13,<1
 Pillow>=11,<13
-numpy==2.2.6
+numpy>=2.2,<3
 pydantic>=2.6,<3
 sqlcipher3==0.6.5
 cryptography>=43

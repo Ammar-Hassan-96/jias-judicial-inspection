@@ -10,17 +10,36 @@ chcp 65001 >nul
 set "JIAS_PYTHON="
 if exist ".venv\Scripts\python.exe" set "JIAS_PYTHON=%~dp0.venv\Scripts\python.exe"
 if not defined JIAS_PYTHON if exist "runtime\Python313\python.exe" set "JIAS_PYTHON=%~dp0runtime\Python313\python.exe"
-if not defined JIAS_PYTHON (
-  echo [STOP] Local Python was not found. Run Install_Requirements.cmd first.
-  goto :fail
-)
+if not defined JIAS_PYTHON goto :fix_deps
 
-echo [1/7] checking the installed libraries
-"%JIAS_PYTHON%" -c "import fastapi, uvicorn, fitz, docx, httpx, pytesseract, PIL, rank_bm25, sqlcipher3, numpy, cryptography" >nul 2>nul
-if errorlevel 1 (
-  echo [STOP] A library is missing on this computer. Run Install_Requirements.cmd, then run this file again.
+echo [1/7] this is the interpreter the build uses:
+"%JIAS_PYTHON%" check_wheels.py --env
+echo [1/7] checking the installed libraries, one by one
+"%JIAS_PYTHON%" check_deps.py
+if not errorlevel 1 goto :deps_ok
+
+:fix_deps
+echo.
+echo [1/7] the libraries above are missing: running Install_Requirements.cmd now, one time
+call Install_Requirements.cmd /quiet
+set "JIAS_PYTHON="
+if exist ".venv\Scripts\python.exe" set "JIAS_PYTHON=%~dp0.venv\Scripts\python.exe"
+if not defined JIAS_PYTHON if exist "runtime\Python313\python.exe" set "JIAS_PYTHON=%~dp0runtime\Python313\python.exe"
+if not defined JIAS_PYTHON (
+  echo [STOP] No local Python was found even after Install_Requirements.cmd ran.
+  echo        Put the runtime\Python313 folder in this folder, or install free Python 3.11+ from python.org, then run this file again.
   goto :fail
 )
+echo [1/7] checking the interpreter and the libraries again
+"%JIAS_PYTHON%" check_wheels.py --env
+"%JIAS_PYTHON%" check_deps.py
+if not errorlevel 1 goto :deps_ok
+echo.
+echo [STOP] The libraries named above are still missing, so nothing was built.
+echo        Run the pip command printed above in this folder, then run this file again.
+goto :fail
+
+:deps_ok
 
 echo [2/7] compiling the source and running the automatic checks
 "%JIAS_PYTHON%" -m compileall -q .
