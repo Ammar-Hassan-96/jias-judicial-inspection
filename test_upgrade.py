@@ -38,6 +38,40 @@ def _scan_png(text=SOURCE):
 _DIACRITICS = dict.fromkeys(range(0x064B, 0x0653))
 
 
+def _ocr_reason():
+    """سبب واضح إن كان محرك OCR غير متاح لهذه التشغيلة، وإلا None.
+
+    الاختبار يرسم صفحة ممسوحة ويقرأها بـOCR. إن لم يكن Tesseract أو بيانات العربية
+    متاحة للعملية، فالنص يخرج فارغًا وهذا نقص بيئة لا عيب في البرنامج. نُميّزه عن
+    الحالة التي يكون فيها المحرك متاحًا ولا يقرأ شيئًا: تلك فشل حقيقي يبقى فاشلًا.
+    """
+    try:
+        import pytesseract
+        pytesseract.get_tesseract_version()
+    except Exception as exc:
+        return "Tesseract is not available to this test run: %s" % type(exc).__name__
+    try:
+        import pytesseract
+        langs = set(pytesseract.get_languages(config=""))
+        if "ara" not in langs:
+            return "Tesseract has no Arabic data (ara) in this run: languages=%s" % sorted(langs)[:6]
+    except Exception:
+        pass
+    return None
+
+
+# ليغاتورات عربية تُطبع وتبدو كلمتين لكنها محرف واحد. NFKC يفكّها، وهذا الجدول يفكّها
+# أيضًا صراحةً: لا نترك المقارنة معلّقة على إصدار يونيكود في جهاز التشغيل.
+_LIGATURES = {
+    0xFDF2: "\u0627\u0644\u0644\u0647",      # ﷲ -> الله
+    0xFDFA: "\u0635\u0644\u0649 \u0627\u0644\u0644\u0647 \u0639\u0644\u064a\u0647 \u0648\u0633\u0644\u0645",
+    0xFEFB: "\u0644\u0627",                    # ﻻ -> لا
+    0xFEF7: "\u0644\u0623",                    # ﻷ -> لأ
+    0xFEF9: "\u0644\u0625",                    # ﻹ -> لإ
+    0xFEF5: "\u0644\u0622",                    # ﻵ -> لآ
+}
+
+
 def _norm(text):
     """صيغة واحدة للمقارنة: توحيد الليغاتورات (ﷲ -> الله) وحذف التشكيل والتطويل والمسافات.
 
@@ -46,8 +80,8 @@ def _norm(text):
     بايثون أو محرك OCR غير الذي كُتب عليه. المقارنة المنطبعة تقيس ما يهم: أن الكلمات
     نفسها وصلت، لا شكل تخزينها.
     """
-    text = unicodedata.normalize("NFKC", text)
-    text = text.translate(_DIACRITICS).replace("\u0640", "")
+    text = unicodedata.normalize("NFKC", str(text or ""))
+    text = text.translate(_DIACRITICS).translate(_LIGATURES).replace("\u0640", "")
     return "".join(text.split())
 
 
@@ -59,6 +93,23 @@ def setUpModule():
     main = importlib.util.module_from_spec(spec)
     with patch.dict(os.environ, {"JIAS_DATA_DIR": vault.name}):
         spec.loader.exec_module(main)
+
+
+class NormaliserTests(unittest.TestCase):
+    """المنظِّف نفسه: قبل أن نلوم محرك OCR نتأكد أن المقارنة تفكّ الليغاتورة."""
+
+    def test_ligature_allah_normalises_to_its_letters(self):
+        self.assertEqual(_norm("\ufdf2"), _norm("\u0627\u0644\u0644\u0647"))
+        self.assertEqual(_norm("\ufdf2"), "\u0627\u0644\u0644\u0647")
+
+    def test_ligature_lam_alef_and_diacritics_and_tatweel(self):
+        self.assertEqual(_norm("\ufefb"), _norm("\u0644\u0627"))
+        self.assertEqual(_norm("\u062d\u064e\u0636\u064e\u0631"), _norm("\u062d\u0636\u0631"))
+        self.assertEqual(_norm("\u0645\u0640\u0640\u0648\u0638\u0641"), _norm("\u0645\u0648\u0638\u0641"))
+
+    def test_normalised_phrase_matches_inside_ocr_line_breaks(self):
+        page = "\u062d\u0636\u0631 \u0627\u0644\u0645\u0648\u0638\u0641\n\u0627\u0644\u0645\u062f\u0639\u0648 \u0648\u0642\u0627\u0644"
+        self.assertIn(_norm("\u062d\u0636\u0631 \u0627\u0644\u0645\u0648\u0638\u0641"), _norm(page))
 
 
 class ScanFlowTests(unittest.TestCase):
@@ -74,6 +125,10 @@ class ScanFlowTests(unittest.TestCase):
         auto_ok = set(quality["ocr_pages"]) | set(quality["blank_pages"])
         remaining = [r["page"] for r in scan["candidates"] if r["page"] not in auto_ok]
         self.assertEqual(remaining, [], "confident OCR pages must not wait for manual review")
+        if not text.strip():
+            reason = _ocr_reason()
+            if reason:
+                self.skipTest(reason)
         self.assertIn(_norm("حضر الموظف"), _norm(text))
 
     def test_reversed_arabic_text_layer_is_detected(self):
@@ -87,6 +142,10 @@ class ScanFlowTests(unittest.TestCase):
         page.insert_image(page.rect, stream=_scan_png())
         page.insert_text((20, 20), SOURCE[::-1], fontsize=1, render_mode=3)  # invisible, reversed
         text, quality = main.extract_pdf_text_with_quality(doc.tobytes())
+        if not text.strip():
+            reason = _ocr_reason()
+            if reason:
+                self.skipTest(reason)
         self.assertIn(_norm("حضر الموظف"), _norm(text))
         self.assertIn(1, quality["ocr_pages"])
 

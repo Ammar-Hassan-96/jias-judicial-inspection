@@ -118,8 +118,8 @@ function referenceReviewButton(ref) {
     const derivedFailed = ["failed", "no_text", "unsupported", "no_file"].includes(String(ref.derived_status || ""));
     let status;
     if (ref.experimental) status = "مستبعد كتدريبي/تجريبي";
-    else if (ref.approved) status = asIs ? "معتمد تلقائيًا عند الرفع — الملف هو المرجع"
-        : (isTemplate ? "معتمد تلقائيًا عند الرفع — يظهر باسم «النماذج الاسترشادية» ولا يُستشهد به كقانون" : "اعتماد بشري مسجل");
+    else if (ref.approved) status = asIs ? "متاح للاستخدام عند الرفع — الملف هو المرجع"
+        : (isTemplate ? "متاح للاستخدام عند الرفع — يظهر باسم «النماذج الاسترشادية» ولا يُستشهد به كقانون" : "اعتماد بشري مسجل");
     else if (derivedFailed) status = "لم يُستخرج نص من الملف — غير معتمد وغير قابل للاستشهاد";
     else if (asIs) status = "مستورد كما هو — بانتظار استخراج النص";
     else status = "بانتظار مراجعة الأصل";
@@ -167,7 +167,7 @@ window.reviewReference = async function(id) {
             : (noText && failedNotes.length)
                 ? `لم يُستخرج نص من هذا الملف، فهو غير معتمد وغير قابل للاستشهاد. ${failedNotes.join(" ")} الملف الأصلي محفوظ كما رُفع، ويمكنك تنزيله من الأسفل.`
                 : item.approved
-                    ? "هذا السجل معتمد تلقائيًا منذ رفع الملف؛ الملف نفسه هو المرجع، و«إلغاء الاعتماد» متاح لو أردت استبعاده. لا حاجة لتسجيل اعتماد جديد."
+                    ? "هذا السجل متاح للاستخدام منذ رفع الملف؛ الملف نفسه هو المرجع، و«إلغاء الاعتماد» متاح لو أردت استبعاده. يبقى عليك التحقق من المصدر والسريان."
                     : "قارن النص المستخرج بالأصل، وتحقق من الجهة والمصدر والسريان قبل تسجيل الاعتماد البشري. الاعتماد لا يثبت بذاته صحة القانون أو انطباقه.";
         const textarea = document.createElement("textarea");
         textarea.readOnly = true; textarea.value = item.content || ""; textarea.dir = "auto";

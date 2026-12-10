@@ -54,7 +54,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const humanCount = Number(data.human_approved_reference_count || 0);
             const libraryNote = libraryEligible > 0
                 ? (importedCount > 0
-                    ? `${libraryEligible} متاح للاستخدام — منها ${importedCount} مستورد كما هو ومعتمد تلقائيًا${humanCount > 0 ? `، و${humanCount} باعتماد بشري` : ""}؛ يلزم التحقق من المصدر والسريان`
+                    ? `${libraryEligible} متاح للاستخدام — منها ${importedCount} مستورد كما هو${humanCount > 0 ? `، و${humanCount} باعتماد بشري` : ""}؛ يلزم التحقق من المصدر والسريان`
                     : `${libraryEligible} معتمد بشريًا — يلزم التحقق من المصدر والسريان`)
                 : libraryTotal > 0
                     ? `المكتبة فيها ${libraryTotal} سجل؛ ${libraryUnapproved ? `${libraryUnapproved} بانتظار الاعتماد` : ""}${libraryUnapproved && libraryInactive ? " و" : ""}${libraryInactive ? `${libraryInactive} غير نشط` : ""}`

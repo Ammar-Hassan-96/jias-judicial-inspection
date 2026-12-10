@@ -5,8 +5,10 @@ import json, os, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 FLOW = """
-import io, json, re, sys, zipfile
+import io, json, os, re, sys, zipfile
 sys.path.insert(0, __HERE__)
+# العامل الخلفي يعمل هنا، ونحن ننتظر نتيجته بمهلة بدل قراءتها في لحظة غير معلومة:
+# على جهاز أبطأ كان الصف ما زال قيد القراءة فتُحسب الوثيقة «بلا خريطة».
 from fastapi.testclient import TestClient
 import main, secure_database as sd
 c = TestClient(main.app)
@@ -47,9 +49,22 @@ with c:
 
     # (ج) النص المشتق: يُستخرج من الملف المحفوظ للبحث وحده، ولا يظهر كنص المرجع
     out["derived_before"] = c.get("/api/references/%d/derived-text" % new_ref["id"], headers=h).json()
-    main.DERIVED_OCR_ENABLED = True          # العامل الخلفي متوقف في الاختبار؛ نشغّل خطوة واحدة يدويًا
+    main.DERIVED_OCR_ENABLED = True          # نشغّل خطوة صريحة، ثم ننتظر النتيجة بمهلة
     main._derived_ocr_once(limit=5)
-    out["derived_after"] = c.get("/api/references/%d/derived-text" % new_ref["id"], headers=h).json()
+
+    def _wait_derived(ref_id, timeout=90.0):
+        import time
+        deadline = time.time() + timeout
+        data = {}
+        while time.time() < deadline:
+            data = c.get("/api/references/%d/derived-text" % ref_id, headers=h).json()
+            items = data.get("items") or []
+            if any(str(i.get("status") or "") == "ready" for i in items):
+                return data
+            main._derived_ocr_once(limit=5)      # الصف قد يكون قيد المعالجة: نعيد المحاولة بهدوء
+            time.sleep(0.25)
+        return data
+    out["derived_after"] = _wait_derived(new_ref["id"])
     out["ref_text_still_empty"] = c.get("/api/references/%d/text" % new_ref["id"], headers=h).json()["content"]
 
     # (د) البحث: بالاسم، وبعبارة داخل الملف عن طريق النص المشتق
@@ -69,10 +84,30 @@ with c:
     out["count_after"] = len(c.get("/api/references/list", headers=h).json()["references"])
 
     # (و) خريطة المكتبة: السجل القديم له وحدات، والمستورد كما هو بلا وحدات (لا نص)
-    lib = c.get("/api/legal/map", headers=h).json()
+    # كل صف مشتق يُترك ليستقر قبل قراءة الخريطة: صف «قيد القراءة» يُحسب في عمود آخر
+    # (reading_pending) لا في «بلا خريطة»، وكانت القراءة السريعة تعطي أرقامًا تختلف من جهاز لآخر.
+    def _wait_all_derived(timeout=90.0):
+        import time
+        deadline = time.time() + timeout
+        pending = []
+        while time.time() < deadline:
+            lib_now = c.get("/api/legal/map", headers=h).json()
+            pending = [d for d in lib_now.get("documents") or [] if d.get("reading_pending")]
+            if not pending:
+                return lib_now
+            main._derived_ocr_once(limit=25)
+            time.sleep(0.25)
+        return lib_now
+    lib = _wait_all_derived()
     out["library_map"] = {"documents": lib["document_count"], "units": lib["unit_count"],
                           "unmapped": lib["unmapped_count"],
-                          "no_map": lib.get("no_map_count", 0)}
+                          "no_map": lib.get("no_map_count", 0),
+                          "reading_pending": lib.get("reading_pending_count", 0),
+                          # تفصيل كل وثيقة: عند الفشل يُسمّي السطر الوثيقةَ وحالتها بدل رقم مجهول
+                          "detail": [{k: d.get(k) for k in ("id", "title", "char_count",
+                                                            "unit_count", "text_source",
+                                                            "reading_pending", "mapped")}
+                                     for d in (lib.get("documents") or [])]}
 
     # (ز) صورة داخل مذكرة، ثم داخل ملف Word المصدَّر
     memo = c.post("/api/memos", headers=h, json={"subject": "مذكرة بصور", "facts": "وقائع الفحص",
@@ -159,8 +194,11 @@ class LibraryGaps(unittest.TestCase):
         self.assertGreater(self.data["library_map"]["units"], 0)
         # المستورد كما هو صار يُفهرس من نصه المقروء فور وصوله، فلا يبقى بلا وحدات.
         # «unmapped» تعني «لا نص مقروء إطلاقًا»، و«no_map» تعني «نص بلا خريطة مواد».
-        self.assertEqual(self.data["library_map"]["no_map"], 0, "المستورد كما هو يجب أن يُفهرس من نصه")
-        self.assertEqual(self.data["library_map"]["unmapped"], 0, "لا يُقال «بلا نص» عن ملف نصه مقروء")
+        detail = json.dumps(self.data["library_map"].get("detail"), ensure_ascii=False)
+        self.assertEqual(self.data["library_map"]["no_map"], 0,
+                         "المستورد كما هو يجب أن يُفهرس من نصه. تفصيل الوثائق: %s" % detail)
+        self.assertEqual(self.data["library_map"]["unmapped"], 0,
+                         "لا يُقال «بلا نص» عن ملف نصه مقروء. تفصيل الوثائق: %s" % detail)
 
     def test_memo_image_lands_inside_exported_word(self):
         self.assertEqual(self.data["image_upload"]["saved"], 1)

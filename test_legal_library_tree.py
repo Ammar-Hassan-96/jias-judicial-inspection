@@ -29,8 +29,10 @@ conn.close()
 
 # 2) الرفع والاستعراض: ZIP بفولدرات متداخلة، الملف الأصلي كما هو، وفحوص أمان ZIP
 FLOW = """
-import hashlib, io, json, sys, zipfile
+import hashlib, io, json, os, sys, zipfile
 sys.path.insert(0, __HERE__)
+# الاستخراج يعمل في عامل خلفي. ننتظر نتيجته بمهلة بدل قراءتها فورًا: القراءة الفورية
+# كانت تسبق العامل على جهاز أبطأ فيخرج النص فارغًا ويظهر كأن الملف بلا نص.
 from fastapi.testclient import TestClient
 import main
 c = TestClient(main.app)
@@ -57,7 +59,11 @@ with c:
     refs = c.get("/api/references/list", headers=h).json()["references"]
     out["refs"] = [{"id": x["id"], "title": x["title"], "folder": x["folder_path"], "snippet_len": len(x["snippet"]),
                     "content_length": x["content_length"], "doc_code": x["doc_code"],
-                    "import_mode": x["import_mode"]} for x in refs]
+                    "import_mode": x["import_mode"],
+                    # المحتوى المخزَّن في صف المرجع نفسه، لا الطول المعروض (الذي يجمع النص المشتق)
+                    "stored_content_len": len(c.get("/api/references/%d/review" % x["id"],
+                                                    headers=h).json().get("content") or "")}
+                   for x in refs]
     law = [x for x in refs if x["title"] == "قانون السلطة القضائية 46 لسنة 1972.txt"][0]
     review = c.get("/api/references/%d/review" % law["id"], headers=h).json()
     src = review["sources"][0]
@@ -66,7 +72,22 @@ with c:
                          c.get("/api/references/%d/sources/%d" % (law["id"], src["id"]), headers=h).content
                      ).hexdigest(),
                      "upload_sha256": hashlib.sha256(LAW_BYTES).hexdigest()}
-    out["full_text"] = c.get("/api/references/%d/text" % law["id"], headers=h).json()["content"]
+    def _wait_text(ref_id, timeout=90.0):
+        import time
+        deadline = time.time() + timeout
+        text = ""
+        while time.time() < deadline:
+            text = c.get("/api/references/%d/text" % ref_id, headers=h).json().get("content") or ""
+            if text.strip():
+                return text
+            # نُشغّل خطوة استخراج صريحة بدل انتظار دورة العامل الخلفي (قد تكون نائمة 20 ثانية)
+            main._derived_ocr_once(limit=25)
+            time.sleep(0.25)
+        return text
+    out["full_text"] = _wait_text(law["id"])
+    if not out["full_text"].strip():
+        # عند الفشل نحمل حالة الاستخراج نفسها: الحالة والملاحظة تُسمّي السبب بدل نص فارغ
+        out["derived_state"] = c.get("/api/references/%d/derived-text" % law["id"], headers=h).json()
     other = io.BytesIO()
     with zipfile.ZipFile(other, "w") as z:
         z.writestr("أرشيف 2025/أحكام/حكم 12 لسنة 2025.txt", "منطوق الحكم. " * 10)
@@ -140,11 +161,18 @@ class LibraryFolders(unittest.TestCase):
                 self.assertRegex(ref["title"], r"\.[A-Za-z0-9]+$", titles)
 
     def test_no_generated_code_and_no_extracted_text(self):
+        """المستورد كما هو: لا كود مُولّد، ولا نص يُكتب في صف المرجع.
+
+        كان الفحص يقرأ `content_length`، وهو يجمع النص المخزَّن مع النص المشتق. فكان يمر
+        فقط لأن الاستخراج الخلفي لم يكن قد انتهى بعد، ويسقط على جهاز أسرع أو أبطأ بلا
+        علاقة بالثابت المطلوب. الثابت الحقيقي: صف المرجع لا يُكتب فيه نص؛ النص المشتق
+        يعيش في جدول reference_derived_text (وهو ما يفحصه test_original_file_is_stored_byte_for_byte).
+        """
         for ref in self.out["refs"]:
             if ref["import_mode"] == "as-is":
                 self.assertEqual(ref["doc_code"], "", "لا كود مُولّد في المرجع المستورد كما هو")
-                self.assertEqual(ref["content_length"], 0, "لا نص مستخرج ولا سطور مضافة")
-                self.assertEqual(ref["snippet_len"], 0)
+                self.assertEqual(ref["stored_content_len"], 0,
+                                 "الملف المستورد كما هو لا يُكتب فيه نص: النص المشتق في جدول منفصل")
 
     def test_original_file_is_stored_byte_for_byte(self):
         stored = self.out["stored"]
@@ -152,7 +180,9 @@ class LibraryFolders(unittest.TestCase):
         self.assertEqual(stored["sha256"], stored["upload_sha256"])
         self.assertEqual(stored["bytes_sha256"], stored["upload_sha256"], "الملف المحفوظ هو نفسه المرفوع")
         # النص المعروض هو نص الملف نفسه مستخرجًا آليًا (الملف محفوظ بايتاته كما هي)
-        self.assertIn("المادة الأولى", self.out["full_text"], "النص الكامل يظهر من الملف المحفوظ")
+        self.assertIn("المادة الأولى", self.out["full_text"],
+                      "النص الكامل يظهر من الملف المحفوظ. حالة الاستخراج: %s"
+                      % json.dumps(self.out.get("derived_state"), ensure_ascii=False))
 
     def test_archive_top_folder_with_other_name_is_kept(self):
         self.assertEqual(self.out["other_ref"], [{"title": "حكم 12 لسنة 2025.txt", "folder": "أرشيف 2025/أحكام"}])

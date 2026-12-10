@@ -45,7 +45,7 @@ async def list_guideline_templates():
                                  "غير نشط؛ لن يستخدم" if not r[6] else
                                  "لا نص مقروء لهذا النموذج، فلن يُستخدم في التوليد" if not has_text else
                                  "بانتظار الاعتماد" if not r[7] else
-                                 ("مستورد كما هو ومعتمد تلقائيًا؛ راجع ملاءمته للمحرر" if as_is else
+                                 ("مستورد كما هو ومتاح للاستخدام؛ راجع ملاءمته للمحرر" if as_is else
                                   "اعتماد بشري مسجل؛ راجع ملاءمة النموذج للمحرر"))
         })
     return {"templates": templates}
