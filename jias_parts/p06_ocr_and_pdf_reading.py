@@ -1,4 +1,5 @@
 import numeric_audit
+import unicodedata
 init_stats_db()
 
 # ---------------- OCR: قراءة الصور والـ PDF الممسوح ضوئياً ----------------
@@ -336,6 +337,14 @@ def _structured_page_text(img, data, layer=None, page_width_pt=None):
         return "", {}
     return "", {}
 
+def _normalize_ocr_arabic(text: str) -> str:
+    """نص OCR يُخزَّن عربيًا عاديًا: NFKC يفكّ الليغاتورات وأشكال الكلمات، وما تبقّى من
+    محارف العرض يُحذف، والتطويل يُزال. محرك على ويندوز قد يخرج «ﻻ» و«ﷲ» وأشكالًا موضعية؛
+    تخزينها كما هي يعني أن البحث لا يجد كلمة واحدة في صفحة ممسوحة."""
+    text = unicodedata.normalize("NFKC", str(text or ""))
+    return _ARABIC_PRESENTATION_FORMS.sub("", text).replace("\u0640", "")
+
+
 def _ocr_image_with_confidence(img_bytes: bytes, layer=None, page_width_pt=None) -> tuple[str, dict]:
     pyt, Image = _prepare_tesseract()
     try:
@@ -420,7 +429,7 @@ def _ocr_image_with_confidence(img_bytes: bytes, layer=None, page_width_pt=None)
                "_digit_boxes": digit_boxes,
                **structure_info}
     metrics["maybe_incomplete"] = _page_text_maybe_incomplete(metrics)
-    return (structured_text or "\n".join(lines)), metrics
+    return _normalize_ocr_arabic(structured_text or "\n".join(lines)), metrics
 
 _INK_INSIDE_WORDS_MIN = 0.05
 # أقل من هذا العدد من الكلمات: صفحة قصيرة، تُقاس بعدد الكلمات الواثقة لا بنسبتها.
@@ -700,7 +709,7 @@ def extract_pdf_text_with_quality(file_bytes: bytes) -> tuple[str, dict]:
         if _marks:
             marked_cells[page_no] = _marks
         parts.append(f"[صفحة {page_no}]\n{page_text}")
-    return "\n".join(parts), {
+    return _normalize_ocr_arabic("\n".join(parts)), {
         "total_pages": len(doc), "ocr_pages": ocr_pages,
         "unreadable_pages": unreadable_pages,
         "blank_pages": blank_pages,

@@ -77,10 +77,13 @@ def build_reference_units(content: str) -> list:
         for start in range(0, len(text), size):
             spans.append((str(start // size + 1), start, min(start + size, len(text))))
         kind = "chunk"
+    if not spans:
+        # نص قصير أو بلا علامات: وحدة واحدة تحمل النص كله، فلا يبقى «نص بلا خريطة».
+        spans = [("1", 0, len(text))]
     units = []
     for number, start, end in spans:
         body = text[start:end].strip()
-        if len(body) < 20:
+        if len(body) < 20 and not (len(spans) == 1 and body):
             continue
         units.append({
             "unit_no": int(number) if str(number).isdigit() else len(units) + 1,

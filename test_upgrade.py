@@ -85,6 +85,9 @@ def _norm(text):
     # ما تبقّى من محارف العرض العربية (أشكال الكلمات والليغاتورات) يُحذف: NFKC يفكّ أكثرها،
     # وهذا يضمن ألا يعتمد أي مقارنة على أي محرف عرضي مهما كان موضعه أو إصدار يونيكود.
     text = "".join(ch for ch in text if not (0xFB50 <= ord(ch) <= 0xFDFF or 0xFE70 <= ord(ch) <= 0xFEFF))
+    # صيغ الحروف التي تختلف بين محركات OCR: الألف بهمزتها، والألف المقصورة، والتاء المربوطة
+    text = (text.replace("\u0623", "\u0627").replace("\u0625", "\u0627").replace("\u0622", "\u0627")
+                .replace("\u0649", "\u064A").replace("\u0629", "\u0647"))
     return "".join(text.split())
 
 
@@ -110,8 +113,8 @@ def _word_overlap(reference, output):
 def _overlap_message(reference, output):
     haystack = _norm(output)
     missing = sorted(w for w in {_norm(w) for w in _words(reference)} if w not in haystack)
-    return ("تداخل الكلمات: %.2f | كلمات المرجع الغائبة: %s"
-            % (_word_overlap(reference, output), " ".join(missing)[:300]))
+    return ("تداخل الكلمات: %.2f | كلمات المرجع الغائبة: %s | نص القراءة كما هو: %r"
+            % (_word_overlap(reference, output), " ".join(missing)[:200], str(output)[:200]))
 
 
 def _cps(text):
