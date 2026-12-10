@@ -154,7 +154,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // دالة قفل الخزنة والعودة لشاشة الباسورد
     function lockVault() {
         // إنهاء الجلسة في السيرفر ثم إعادة تحميل الصفحة لمسح أي بيانات ظاهرة من الذاكرة
-        const done = () => { window.__vaultToken = ""; window.location.reload(); };
+        const done = () => { window.__vaultToken = ""; if (window.__notifySession) window.__notifySession(); window.location.reload(); };
         if (mainScreen) mainScreen.style.display = "none";
         try {
             fetch(`${API_BASE}/api/vault/lock`, { method: "POST" }).then(done, done);
@@ -268,7 +268,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     if (errorMsg) errorMsg.textContent = "";
                     if (passwordInput) passwordInput.value = "";
                     if (confirmInput) confirmInput.value = "";
-                    window.__vaultToken = data.token || "";
+                    window.__vaultToken = data.token || ""; if (window.__notifySession) window.__notifySession();
                     window.__locking = false;
                     openMainScreen();
                     resetIdleTimer();

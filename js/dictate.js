@@ -340,14 +340,41 @@
     }
 
     // ---------- فحص المحرك ----------
-    // طلب الحالة يُرسل والخزنة قد تكون مقفلة فيرد 401، و401 ليست إجابة نهائية:
-    // نعيد السؤال بهدوء بدل عرض سبب مضلل.
+    // 401 تعني أن الخزنة مقفلة: ليست إجابة نهائية، وليست سببًا لإعادة السؤال كل ثانية
+    // ونصف 120 مرة. ننتظر تغيّر الجلسة ثم نسأل مرة واحدة. وانقطاع الشبكة وحده له
+    // انتظار متضاعف (2 ثم 4 ثم 8 ثوانٍ) بحد خمس محاولات.
     let tries = 0;
+    let pending = null;
+    let armed = false;
+    function armOnSession() {
+        if (armed || typeof window.onSessionChange !== "function") return;
+        armed = true;
+        window.onSessionChange(function (token) {
+            armed = false;
+            if (!token) return;                 // ما زالت مقفلة
+            tries = 0;
+            checkEngine(false);
+        });
+    }
+    function backoff() {
+        if (tries >= 5) {
+            engine.checked = true;
+            engine.ok = false;
+            engine.reason = "لم أستطع الوصول إلى خدمة الصوت داخل البرنامج. أعد تشغيل البرنامج ثم أعد تحميل الصفحة.";
+            paintEngine();
+            return;
+        }
+        const wait = Math.min(30000, 2000 * Math.pow(2, tries));
+        tries += 1;
+        setTimeout(() => checkEngine(true), wait);
+    }
     function checkEngine(retry) {
-        return fetch("/api/voice/status")
-            .then((r) => r.json().then((d) => ({ ok: r.ok, status: r.status, d: d || {} }))
-                                         .catch(() => ({ ok: r.ok, status: r.status, d: {} })))
+        if (pending) return pending;
+        pending = fetch("/api/voice/status")
+            .then((r) => r.json().then((d) => ({ status: r.status, d: d || {} }))
+                                         .catch(() => ({ status: r.status, d: {} })))
             .then((res) => {
+                pending = null;
                 if (res.status === 404) {
                     // 404 هنا ليس انقطاعًا مؤقتًا: مسار الصوت غير مسجَّل أصلًا لأن ملفًا من
                     // ملفات البرنامج لم يُحمَّل. لا فائدة من إعادة المحاولة، بل نقول السبب.
@@ -358,9 +385,18 @@
                     paintEngine();
                     return false;
                 }
-                if (!res.ok) {
-                    // 401 يعني أن الخزنة مقفلة: إجابة غير نهائية، نعيد السؤال بهدوء.
-                    if (retry && tries < 120) { tries += 1; setTimeout(() => checkEngine(true), 1500); return false; }
+                if (res.status === 401) {
+                    // الخزنة مقفلة: ننتظر فتحها بدل مؤقت يعيد السؤال بلا فائدة.
+                    engine.checked = false;
+                    engine.ok = false;
+                    engine.reason = "الخزنة مقفلة: افتح الخزنة بكلمة المرور، وسيُفحص محرك الصوت تلقائيًا بعد الفتح.";
+                    engine.hint = "";
+                    paintEngine();
+                    armOnSession();
+                    return false;
+                }
+                if (res.status < 200 || res.status >= 300) {
+                    if (retry) { backoff(); return false; }
                     engine.checked = true;
                     engine.ok = false;
                     engine.reason = "لم أستطع التحقق من محرك الصوت. تأكد أن الخزنة مفتوحة ثم أعد تحميل الصفحة.";
@@ -374,13 +410,15 @@
                 return true;
             })
             .catch(() => {
-                if (retry && tries < 120) { tries += 1; setTimeout(() => checkEngine(true), 1500); return false; }
+                pending = null;
+                if (retry) { backoff(); return false; }
                 engine.checked = true;
                 engine.ok = false;
                 engine.reason = "لم أستطع الوصول إلى خدمة الصوت داخل البرنامج. أعد تشغيل البرنامج ثم أعد تحميل الصفحة.";
                 paintEngine();
                 return false;
             });
+        return pending;
     }
 
     // ---------- التسجيل ----------

@@ -1,6 +1,23 @@
 // ================= طبقة مشتركة: جلسة الخزنة + معالجة الأخطاء + تهريب النصوص =================
 window.__vaultToken = "";
 
+// من ينتظر فتح الخزنة يستمع هنا بدل أن يسأل السيرفر كل ثانية ونصف.
+// الخزنة تُفتح بتغيّر window.__vaultToken، وهو الحدث الوحيد الذي يعنينا.
+window.__sessionListeners = [];
+window.onSessionChange = function (fn) {
+    if (typeof fn !== "function") return function () {};
+    window.__sessionListeners.push(fn);
+    return function () {
+        const i = window.__sessionListeners.indexOf(fn);
+        if (i >= 0) window.__sessionListeners.splice(i, 1);
+    };
+};
+window.__notifySession = function () {
+    window.__sessionListeners.slice().forEach(function (fn) {
+        try { fn(window.__vaultToken); } catch (e) { /* مستمع معطوب لا يوقف الباقين */ }
+    });
+};
+
 window.apiError = function (data) {
     if (!data || data.detail === undefined) return "";
     const d = data.detail;

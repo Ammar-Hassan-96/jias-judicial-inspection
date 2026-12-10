@@ -192,9 +192,9 @@
         };
 
         // لا يظهر شيء حيًّا قبل أن يجيب المحرك أنه جاهز.
-        // ملاحظة مهمة: هذا الطلب يُرسل وقت تحميل الصفحة والخزنة ما زالت مقفلة، فيرد 401.
-        // لذلك لا نعتبر 401 إجابة نهائية: نعيد السؤال بعد فتح الخزنة وعند كل فتح للوحة،
-        // وإلا ظهر سبب عام لا يقول له ما ينقص ولا كيف يثبته.
+        // ثلاث حالات فقط: ok، أو locked (401: الخزنة مقفلة)، أو error (شبكة).
+        // 401 لا تُعالَج بمؤقت: ننتظر تغيّر الجلسة فعلًا، وإلا صار الطلب حلقة بلا فائدة
+        // تضرب سيرفر المستخدم عشرات المرات. وانقطاع الشبكة وحده له انتظار متضاعف.
         let stopped = false;
         function paintDisabled(reason) {
             [mic, pick].forEach(b => {
@@ -216,28 +216,53 @@
             });
         }
         function refreshStatus() {
-            return fetch("/api/voice/status").then(r => r.json().then(d => ({ ok: r.ok, d })).catch(() => ({ ok: r.ok, d: {} })))
-                .then(({ ok, d }) => {
-                    if (!ok) return false;              // الخزنة مقفلة: نجرب لاحقًا، ولا نعرض سببًا مضللًا
+            return fetch("/api/voice/status")
+                .then(r => r.json().then(d => ({ status: r.status, d })).catch(() => ({ status: r.status, d: {} })))
+                .then(({ status, d }) => {
+                    if (status === 401) return "locked";
+                    if (status < 200 || status >= 300) return "error";
                     stopped = true;
                     if (d.available) {
                         // اسم المحرك والنموذج معًا: بدونه لا يمكن لأحد أن يعرف أي نموذج يعمل فعلًا.
-                        paintEnabled(); show(d.engine ? "المحرك: " + d.engine : ""); return true;
+                        paintEnabled(); show(d.engine ? "المحرك: " + d.engine : ""); return "ok";
                     }
                     paintDisabled(d.reason);
-                    return true;
+                    return "ok";
                 })
-                .catch(() => false);
+                .catch(() => "error");
         }
-        let tries = 0;
-        function pollUntilVaultOpen() {
-            if (stopped || tries >= 120) return;
+        let tries = 0;          // محاولات الشبكة فقط، لا محاولات الجلسة
+        let pending = null;     // طلب واحد في المرة: لا حلقات متوازية
+        let armed = false;      // مشترك واحد مع تغيّر الجلسة
+        function backoff() {
+            if (stopped || tries >= 5) return;
+            const wait = Math.min(30000, 2000 * Math.pow(2, tries));
             tries += 1;
-            refreshStatus().then(done => { if (!done) setTimeout(pollUntilVaultOpen, 1500); });
+            setTimeout(check, wait);
         }
-        refreshStatus().then(done => { if (!done) pollUntilVaultOpen(); });
+        function armOnSession() {
+            if (armed || typeof window.onSessionChange !== "function") return;
+            armed = true;
+            window.onSessionChange(function (token) {
+                armed = false;
+                if (!token || stopped) return;      // ما زالت مقفلة: ننتظر الفتح
+                tries = 0;
+                check();
+            });
+        }
+        function check() {
+            if (pending) return pending;
+            pending = refreshStatus().then((state) => {
+                pending = null;
+                if (state === "locked") { armOnSession(); return false; }
+                if (state === "error") { backoff(); return false; }
+                return true;
+            });
+            return pending;
+        }
+        check();
         const panelBtn = document.getElementById("jias-assistant-btn");
-        if (panelBtn) panelBtn.addEventListener("click", () => { if (!stopped) refreshStatus(); });
+        if (panelBtn) panelBtn.addEventListener("click", () => { if (!stopped) check(); });
     }
     document.addEventListener("DOMContentLoaded", build);
     setTimeout(build, 1500);
