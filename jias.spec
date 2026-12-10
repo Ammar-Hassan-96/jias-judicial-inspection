@@ -5,8 +5,10 @@
 الناتج: مجلد dist\\JIAS وفيه JIAS.exe وكل ما يحتاجه.
 
 ما تغيّر عن النسخة السابقة، وسببه:
-1) ONE_FILE = False: النسخة مجلد واحد. الملف الواحد يفك نفسه في %TEMP% عند كل تشغيل،
-   والمكتبات وحدها نحو 185 ميجابايت، فيتأخر الإقلاع على جهاز بذاكرة 8 جيجابايت.
+1) مجلد واحد فقط: لم يبق في هذا الملف فرعٌ ينتج ملفًا واحدًا. الملف الواحد يفك نفسه في
+   %TEMP% عند كل تشغيل، فتضيع الملفات المكتوبة هناك بين التشغيلات، ويصير مجلد البيانات
+   داخل مجلد مؤقت (وهذا ما أوقف قراءة العربية مرة: مسار _MEIxxxx). البناء هنا ينتج مجلدًا
+   دائمًا، ولا يُبنى ملف واحد من هذا المشروع بأي أمر.
 2) contents_directory=".": ملفات البناء توضع في نفس مجلد JIAS.exe لا في مجلد _internal.
    وبهذا يصبح مجلد البرنامج وقت التشغيل هو نفسه المجلد الذي يرى فيه الكود __file__،
    فيجد voice_engine وollama وTesseract-OCR بجوار JIAS.exe بلا تعديل كود.
@@ -23,7 +25,8 @@ import os
 
 from PyInstaller.utils.hooks import collect_submodules
 
-ONE_FILE = False          # True = ملف واحد. لا نوصي به لهذا الحجم (نموذج الصوت 574 ميجابايت).
+# لا يوجد خيار "ملف واحد" في هذا الملف عن قصد: مجلد واحد فقط. أي بناء يُطلب بخلافه
+# (pyinstaller --onefile) لا يستخدم هذا الملف أصلًا، وbuild_exe.bat لا يعرف غيره.
 
 # مجلد المشروع من موضع هذا الملف نفسه، لا من مجلد التشغيل الحالي.
 BASE = os.path.dirname(os.path.abspath(SPEC))
@@ -113,42 +116,22 @@ print("[ICON] exe icon = %s | exists = %s" % (_icon, bool(_icon) and os.path.exi
 if not _icon:
     raise SystemExit("[STOP] icon.ico is not next to this spec: the exe would wear the PyInstaller icon.")
 
-if ONE_FILE:
-    exe = EXE(
-        pyz,
-        a.scripts,
-        a.binaries,
-        a.datas,
-        [],
-        name="JIAS",
-        debug=False,
-        bootloader_ignore_signals=False,
-        strip=False,
-        upx=False,
-        console=True,
-        disable_windowed_traceback=False,
-        target_arch=None,
-        codesign_identity=None,
-        entitlements_file=None,
-        icon=_icon,
-    )
-else:
-    exe = EXE(
-        pyz,
-        a.scripts,
-        [],
-        exclude_binaries=True,
-        name="JIAS",
-        debug=False,
-        bootloader_ignore_signals=False,
-        strip=False,
-        upx=False,
-        console=True,
-        disable_windowed_traceback=False,
-        target_arch=None,
-        codesign_identity=None,
-        entitlements_file=None,
-        icon=_icon,
-        contents_directory=".",      # كل شيء بجوار JIAS.exe، لا في مجلد _internal
-    )
-    coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="JIAS")
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="JIAS",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+    disable_windowed_traceback=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=_icon,
+    contents_directory=".",      # كل شيء بجوار JIAS.exe، لا في مجلد _internal
+)
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="JIAS")
