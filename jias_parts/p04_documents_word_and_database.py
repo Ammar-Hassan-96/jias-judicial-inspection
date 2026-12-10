@@ -528,7 +528,9 @@ async def system_health():
     ocr_languages = []
     try:
         pytesseract, _ = _prepare_tesseract()
-        ocr_languages = pytesseract.get_languages(config="")
+        # بمجلد بيانات البرنامج نفسه لا بمجلد تثبيت الجهاز: ذاك قد يكون بلا عربية،
+        # فتظهر القراءة «غير متاحة» وهي تعمل من الحزمة التي سلّمناها.
+        ocr_languages = pytesseract.get_languages(config=_OCR_TESSDATA_CONFIG)
         ocr_ready = "ara" in ocr_languages
     except Exception:
         pass

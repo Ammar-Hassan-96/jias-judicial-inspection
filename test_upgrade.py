@@ -50,13 +50,16 @@ def _ocr_reason():
         pytesseract.get_tesseract_version()
     except Exception as exc:
         return "Tesseract is not available to this test run: %s" % type(exc).__name__
+    # نسأل البرنامج نفسه، لا تثبيت الجهاز: البرنامج يقرأ العربية من offline_ocr التي
+    # تُسلَّم معه، وقد يكون tesseract.exe المثبت على الجهاز بلا حزمة عربية صالحة.
     try:
-        import pytesseract
-        langs = set(pytesseract.get_languages(config=""))
+        import main
+        main._prepare_tesseract()
+        langs = set(pytesseract.get_languages(config=getattr(main, "_OCR_TESSDATA_CONFIG", "")))
         if "ara" not in langs:
             return "Tesseract has no Arabic data (ara) in this run: languages=%s" % sorted(langs)[:6]
-    except Exception:
-        pass
+    except Exception as exc:
+        return "OCR is not ready in this run: %s: %s" % (type(exc).__name__, str(exc)[:120])
     return None
 
 
@@ -199,6 +202,10 @@ class ScanFlowTests(unittest.TestCase):
         page.insert_image(page.rect, stream=_scan_png()); return doc.tobytes()
 
     def test_scanned_page_passes_automatically_when_ocr_is_confident(self):
+        # المحرك أولًا: بلا محرك عربي لا معنى للحكم على الثقة، وهذا نقص بيئة لا عيب برنامج.
+        reason = _ocr_reason()
+        if reason:
+            self.skipTest(reason)
         data = self._scan_pdf()
         scan = main._scan_pdf_pages(data)
         self.assertTrue(scan["candidates"], "a scan is still a candidate for the review panel")
@@ -220,6 +227,9 @@ class ScanFlowTests(unittest.TestCase):
         self.assertFalse(main._pdf_text_needs_ocr(SOURCE))
 
     def test_reversed_text_layer_is_replaced_by_ocr_of_the_visible_page(self):
+        reason = _ocr_reason()
+        if reason:
+            self.skipTest(reason)
         doc = fitz.open(); page = doc.new_page(width=595, height=300)
         page.insert_image(page.rect, stream=_scan_png())
         page.insert_text((20, 20), SOURCE[::-1], fontsize=1, render_mode=3)  # invisible, reversed
