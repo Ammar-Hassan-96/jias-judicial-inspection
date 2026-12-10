@@ -38,3 +38,6 @@ dist/
 voice_models/
 JIAS_Voice_Arabic_Setup.zip
 voice_engine/
+
+# تقرير تشخيص OCR يُكتب في كل تشغيل لاختبار test_upgrade (ليس جزءًا من المشروع)
+ocr_report.txt
