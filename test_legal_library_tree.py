@@ -33,8 +33,12 @@ import hashlib, io, json, os, sys, zipfile
 sys.path.insert(0, __HERE__)
 # الاستخراج يعمل في عامل خلفي. ننتظر نتيجته بمهلة بدل قراءتها فورًا: القراءة الفورية
 # كانت تسبق العامل على جهاز أبطأ فيخرج النص فارغًا ويظهر كأن الملف بلا نص.
+# وبعض ملفات الاختبار الأخرى تُعطّل الاستخراج في بيئة العملية (JIAS_DERIVED_OCR=0)، وبيئة
+# الأب تُورَّث لهذه العملية، فيبقى الصف «pending» إلى الأبد. نُثبّت التشغيل هنا صراحةً.
+os.environ["JIAS_DERIVED_OCR"] = "1"
 from fastapi.testclient import TestClient
 import main
+main.DERIVED_OCR_ENABLED = True
 c = TestClient(main.app)
 out = {}
 
@@ -72,18 +76,22 @@ with c:
                          c.get("/api/references/%d/sources/%d" % (law["id"], src["id"]), headers=h).content
                      ).hexdigest(),
                      "upload_sha256": hashlib.sha256(LAW_BYTES).hexdigest()}
-    def _wait_text(ref_id, timeout=180.0):
+    def _wait_text(ref_id, timeout=240.0):
+        # يُشغّل الاستخراج صراحةً حتى حالة نهائية، لا ينام على أمل أن يحدث
         import time
         deadline = time.time() + timeout
+        terminal = ("ready", "failed", "no_text", "unsupported", "no_file")
         text = ""
         while time.time() < deadline:
             text = c.get("/api/references/%d/text" % ref_id, headers=h).json().get("content") or ""
             if text.strip():
                 return text
-            # خطوة استخراج صريحة كل ثانية: العامل الخلفي قد يكون نائمًا 20 ثانية، ولا نُغرق
-            # الطابور بنداءات متلاحقة تتنافس معه على نفس الصفوف.
-            main._derived_ocr_once(limit=25)
-            time.sleep(1.0)
+            main._derived_ocr_once(limit=50)
+            state = c.get("/api/references/%d/derived-text" % ref_id, headers=h).json()
+            statuses = [str(i.get("status") or "") for i in (state.get("items") or [])]
+            if statuses and all(s in terminal for s in statuses):
+                return c.get("/api/references/%d/text" % ref_id, headers=h).json().get("content") or ""
+            time.sleep(0.2)
         return text
     out["full_text"] = _wait_text(law["id"])
     if not out["full_text"].strip():

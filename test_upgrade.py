@@ -82,7 +82,15 @@ def _norm(text):
     """
     text = unicodedata.normalize("NFKC", str(text or ""))
     text = text.translate(_DIACRITICS).translate(_LIGATURES).replace("\u0640", "")
+    # ما تبقّى من محارف العرض العربية (أشكال الكلمات والليغاتورات) يُحذف: NFKC يفكّ أكثرها،
+    # وهذا يضمن ألا يعتمد أي مقارنة على أي محرف عرضي مهما كان موضعه أو إصدار يونيكود.
+    text = "".join(ch for ch in text if not (0xFB50 <= ord(ch) <= 0xFDFF or 0xFE70 <= ord(ch) <= 0xFEFF))
     return "".join(text.split())
+
+
+def _cps(text):
+    """المحارف بأرقامها، لتسمية المحرف الذي كسر المقارنة بدل عرض نصين متشابهين."""
+    return " ".join("U+%04X" % ord(ch) for ch in str(text))[:400]
 
 
 def setUpModule():
@@ -129,7 +137,8 @@ class ScanFlowTests(unittest.TestCase):
             reason = _ocr_reason()
             if reason:
                 self.skipTest(reason)
-        self.assertIn(_norm("حضر الموظف"), _norm(text))
+        self.assertIn(_norm("حضر الموظف"), _norm(text),
+                          "المطلوب: %s | المقروء: %s" % (_cps("حضر الموظف"), _cps(text)))
 
     def test_reversed_arabic_text_layer_is_detected(self):
         self.assertTrue(main._arabic_text_looks_reversed(SOURCE[::-1]))
@@ -146,7 +155,8 @@ class ScanFlowTests(unittest.TestCase):
             reason = _ocr_reason()
             if reason:
                 self.skipTest(reason)
-        self.assertIn(_norm("حضر الموظف"), _norm(text))
+        self.assertIn(_norm("حضر الموظف"), _norm(text),
+                          "المطلوب: %s | المقروء: %s" % (_cps("حضر الموظف"), _cps(text)))
         self.assertIn(1, quality["ocr_pages"])
 
 
