@@ -122,6 +122,10 @@ tr:nth-child(even){background:#f8fafb}
 .health-item span{color:var(--muted);font-size:12px}
 .health-item strong{color:#28664f;font-size:13px;overflow-wrap:anywhere}
 .health-item.health-review{background:#fbf8f0;border-color:#e9dfc7}
+/* طابع معلوماتي محايد: التحقق مكتوب في النص، فلا يُقرأ السطر كتحذير */
+.health-item.health-info{background:#f7f9fb;border-color:#e6ecf1}
+.health-item.health-info strong{color:#33465a}
+.workspace-badge.health-info{background:#f7f9fb;border-color:#e6ecf1;color:#33465a}
 .health-item.health-review strong{color:#80612a}
 .workspace-badge.health-review{background:#fbf8f0;border-color:#e9dfc7;color:#80612a}
 .sidebar-menu a:focus-visible{outline-color:#e1bd70;outline-offset:-2px}

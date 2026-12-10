@@ -76,11 +76,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 ["استخراج النص العربي OCR", data.ocr_arabic_ready, data.ocr_arabic_ready ? "جاهز" : "غير متاح"],
                 serviceRow, modelRow,
                 ["سبب اختيار النموذج", !!data.model_reason, data.model_reason ? `${data.model_mode === "manual" ? "يدوي" : "تلقائي"}: ${data.model_reason}` : "لم يُجرَ الفحص التلقائي بعد (النموذج الافتراضي)"],
-                ["المراجع القانونية", libraryEligible > 0, libraryNote],
-                ["النماذج الاسترشادية", false, templateCount > 0 ? `${templateCount} معتمد للاستخدام — يلزم التحقق من الملاءمة` : pendingTemplates > 0 ? `${pendingTemplates} بانتظار مراجعة النص ومقابلته بالأصل` : excludedTemplates > 0 ? `استُبعد ${excludedTemplates} نموذج تدريبي أو تجريبي` : "لا يوجد نموذج معتمد للتوليد"]
+                // هذان السطران يحملان التحقق في كلماتهما، فلا يُلوَّنان بلون تحذير: طابع معلوماتي محايد
+                ["المراجع القانونية", "info", libraryNote],
+                ["النماذج الاسترشادية", "info", templateCount > 0 ? `${templateCount} معتمد للاستخدام — يلزم التحقق من الملاءمة` : pendingTemplates > 0 ? `${pendingTemplates} بانتظار مراجعة النص ومقابلته بالأصل` : excludedTemplates > 0 ? `استُبعد ${excludedTemplates} نموذج تدريبي أو تجريبي` : "لا يوجد نموذج معتمد للتوليد"]
             ];
+            // ok = true (سليم) | false (تحذير) | "info" (معلومة محايدة، التحقق في النص نفسه)
+            const toneOf = ok => ok === true ? "health-ready" : ok === false ? "health-review" : "health-" + ok;
             systemHealthBox.innerHTML = rows.map(([label, ok, value]) =>
-                `<div class="health-item ${ok ? "health-ready" : "health-review"}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
+                `<div class="health-item ${toneOf(ok)}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
             ).join("");
             if (modelState === "service_down" && !window.__ollamaRetried) {
                 window.__ollamaRetried = true;
@@ -95,14 +98,14 @@ document.addEventListener("DOMContentLoaded", () => {
                     : excludedTemplates > 0
                         ? `النماذج التجريبية مستبعدة من التوليد (${excludedTemplates})`
                         : "لا يوجد نموذج مؤهل للتوليد";
-                templateStatus.classList.remove("health-ready");
-                templateStatus.classList.add("health-review");
+                templateStatus.classList.remove("health-ready", "health-review");
+                templateStatus.classList.add("health-info");
             }
             const legalStatus = document.getElementById("legal-workspace-status");
             if (legalStatus) {
                 legalStatus.textContent = libraryNote;
-                legalStatus.classList.remove("health-ready");
-                legalStatus.classList.add("health-review");
+                legalStatus.classList.remove("health-ready", "health-review");
+                legalStatus.classList.add("health-info");
             }
         } catch (error) {
             systemHealthBox.textContent = error.message || "تعذر التحقق من حالة التشغيل.";
