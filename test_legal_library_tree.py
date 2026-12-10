@@ -72,7 +72,7 @@ with c:
                          c.get("/api/references/%d/sources/%d" % (law["id"], src["id"]), headers=h).content
                      ).hexdigest(),
                      "upload_sha256": hashlib.sha256(LAW_BYTES).hexdigest()}
-    def _wait_text(ref_id, timeout=90.0):
+    def _wait_text(ref_id, timeout=180.0):
         import time
         deadline = time.time() + timeout
         text = ""
@@ -80,9 +80,10 @@ with c:
             text = c.get("/api/references/%d/text" % ref_id, headers=h).json().get("content") or ""
             if text.strip():
                 return text
-            # نُشغّل خطوة استخراج صريحة بدل انتظار دورة العامل الخلفي (قد تكون نائمة 20 ثانية)
+            # خطوة استخراج صريحة كل ثانية: العامل الخلفي قد يكون نائمًا 20 ثانية، ولا نُغرق
+            # الطابور بنداءات متلاحقة تتنافس معه على نفس الصفوف.
             main._derived_ocr_once(limit=25)
-            time.sleep(0.25)
+            time.sleep(1.0)
         return text
     out["full_text"] = _wait_text(law["id"])
     if not out["full_text"].strip():

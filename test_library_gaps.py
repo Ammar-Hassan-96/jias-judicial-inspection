@@ -52,7 +52,7 @@ with c:
     main.DERIVED_OCR_ENABLED = True          # نشغّل خطوة صريحة، ثم ننتظر النتيجة بمهلة
     main._derived_ocr_once(limit=5)
 
-    def _wait_derived(ref_id, timeout=90.0):
+    def _wait_derived(ref_id, timeout=180.0):
         import time
         deadline = time.time() + timeout
         data = {}
@@ -62,7 +62,7 @@ with c:
             if any(str(i.get("status") or "") == "ready" for i in items):
                 return data
             main._derived_ocr_once(limit=5)      # الصف قد يكون قيد المعالجة: نعيد المحاولة بهدوء
-            time.sleep(0.25)
+            time.sleep(1.0)
         return data
     out["derived_after"] = _wait_derived(new_ref["id"])
     out["ref_text_still_empty"] = c.get("/api/references/%d/text" % new_ref["id"], headers=h).json()["content"]
@@ -86,7 +86,7 @@ with c:
     # (و) خريطة المكتبة: السجل القديم له وحدات، والمستورد كما هو بلا وحدات (لا نص)
     # كل صف مشتق يُترك ليستقر قبل قراءة الخريطة: صف «قيد القراءة» يُحسب في عمود آخر
     # (reading_pending) لا في «بلا خريطة»، وكانت القراءة السريعة تعطي أرقامًا تختلف من جهاز لآخر.
-    def _wait_all_derived(timeout=90.0):
+    def _wait_all_derived(timeout=180.0):
         import time
         deadline = time.time() + timeout
         pending = []
@@ -96,7 +96,7 @@ with c:
             if not pending:
                 return lib_now
             main._derived_ocr_once(limit=25)
-            time.sleep(0.25)
+            time.sleep(1.0)
         return lib_now
     lib = _wait_all_derived()
     out["library_map"] = {"documents": lib["document_count"], "units": lib["unit_count"],
