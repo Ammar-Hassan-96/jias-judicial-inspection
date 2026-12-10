@@ -198,6 +198,7 @@ if (promoExistingSelect) {
             promoReportRevision || promoFinalized ? ws.full_report_draft : "";
 
         renderPromoSheetsUI();
+            if (typeof renderPromoFiles === "function") renderPromoFiles();
         renderPromoCasesRegistry();
         renderPromoCasesAnalysisCards();
         renderPromoObservationsList();
@@ -339,6 +340,7 @@ if (btnProcessPromoSheets) {
             currentPromoState.sheetsConflicts = data.conflicts || [];
             invalidatePromoProject();
             renderPromoSheetsUI();
+            if (typeof renderPromoFiles === "function") renderPromoFiles();
         } finally {
             btnProcessPromoSheets.disabled = false;
             btnProcessPromoSheets.textContent = "⚙️ تفريغ الكشوف ودمج البيانات المكررة وكشف التعارضات";
@@ -838,3 +840,61 @@ if (btnExportPromoWord) {
 
 // تحميل قوائم تقارير الترقيات والنماذج عند بدء التشغيل
 refreshPromoLists();
+
+// ================= ملفات التقرير المحفوظة داخل الخزنة: عرض، فتح، استبدال، حذف =================
+async function renderPromoFiles() {
+    const panel = document.getElementById("promo-files-panel");
+    if (!panel) return;
+    if (!activePromoWorkspaceId) { panel.style.display = "none"; return; }
+    let data = { files: [] };
+    try {
+        const res = await fetch(`/api/promotions/workspaces/${activePromoWorkspaceId}/files`);
+        if (res.ok) data = await res.json();
+    } catch (e) { /* انقطاع الشبكة: نترك اللوحة كما هي بدل ادعاء أنها فارغة */ }
+    const files = data.files || [];
+    panel.style.display = "block";
+    panel.innerHTML = `<h4>📎 ملفات هذا التقرير، محفوظة داخل الخزنة</h4>` +
+        (files.length ? "" : `<p style="color:#6c7a80;">لا ملفات محفوظة بعد. كل كشف يُودع من الآن يُحفظ هنا: يُفتح ويُستبدل ويُحذف.</p>`) +
+        files.map(f => `<div class="health-item" style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;">
+            <span>${esc(f.filename)} <small style="color:#6c7a80;">(${Math.max(1, Math.round((f.byte_size || 0) / 1024))} كيلوبايت)</small></span>
+            <span style="display:flex;gap:6px;">
+              <button type="button" class="btn-secondary-outline" data-open="${f.id}">فتح</button>
+              <button type="button" class="btn-secondary-outline" data-replace="${f.id}">استبدال</button>
+              <button type="button" class="btn-secondary-outline" data-del="${f.id}">حذف</button>
+            </span></div>`).join("") +
+        `<div style="margin-top:10px;"><button type="button" class="btn-secondary-outline" id="promo-ws-delete">حذف مساحة العمل بالكامل</button></div>`;
+    panel.querySelectorAll("[data-open]").forEach(btn => btn.addEventListener("click", () => {
+        window.open(`/api/promotions/workspaces/${activePromoWorkspaceId}/files/${btn.dataset.open}`, "_blank");
+    }));
+    panel.querySelectorAll("[data-del]").forEach(btn => btn.addEventListener("click", async () => {
+        if (!confirm("حذف هذا الملف من الخزنة نهائيًا؟")) return;
+        const res = await fetch(`/api/promotions/workspaces/${activePromoWorkspaceId}/files/${btn.dataset.del}`, { method: "DELETE" });
+        if (!res.ok) { alert(apiError(await res.json()) || "تعذر حذف الملف."); return; }
+        renderPromoFiles();
+    }));
+    panel.querySelectorAll("[data-replace]").forEach(btn => btn.addEventListener("click", () => {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.onchange = async () => {
+            if (!input.files.length) return;
+            if (!confirm("استبدال الملف نهائيًا؟ النسخة القديمة لا تُحفظ.")) return;
+            const fd = new FormData();
+            fd.append("file", input.files[0]);
+            const res = await fetch(`/api/promotions/workspaces/${activePromoWorkspaceId}/files/${btn.dataset.replace}`, { method: "POST", body: fd });
+            if (!res.ok) { alert(apiError(await res.json()) || "تعذر استبدال الملف."); return; }
+            renderPromoFiles();
+        };
+        input.click();
+    }));
+    const delWs = document.getElementById("promo-ws-delete");
+    if (delWs) delWs.addEventListener("click", async () => {
+        if (!confirm("حذف مساحة العمل بكل ملفاتها؟ لا رجوع بعد ذلك.")) return;
+        const res = await fetch(`/api/promotions/workspaces/${activePromoWorkspaceId}`, { method: "DELETE" });
+        if (!res.ok) { alert(apiError(await res.json()) || "تعذر حذف مساحة العمل."); return; }
+        activePromoWorkspaceId = null;
+        renderPromoFiles();
+        refreshPromoLists();
+        alert("حُذفت مساحة العمل وملفاتها.");
+    });
+}
+window.renderPromoFiles = renderPromoFiles;

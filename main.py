@@ -15,6 +15,7 @@ PARTS = [
     "p20_pdf_text_layer",
     "p14_pdf_review_vision",
     "p08_promotion_reports",
+        "p24_promotion_files",
     "p09_correspondence",
     "p10_legal_library_a",
     "p11_assistant",

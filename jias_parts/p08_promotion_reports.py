@@ -127,6 +127,8 @@ def _promotion_parse_rows(text, key):
     return keyed
 
 
+
+
 @app.get("/api/promotions/workspaces/{ws_id}")
 def get_promotion_workspace(ws_id: int):
     with closing(sqlite3.connect(DB_NAME)) as conn:
@@ -143,7 +145,10 @@ def get_promotion_workspace(ws_id: int):
         "full_report_draft": r[13] or "",
         "report_revision": _promotion_saved_revision(r),
         "audit_log": json.loads(r[14] or "[]"),
-        "status": r[15]
+        "status": r[15],
+        "files": [{"id": f[0], "filename": f[1], "mime_type": f[2], "sha256": f[3],
+                   "byte_size": f[4], "kind": f[5], "created_at": str(f[6] or "")}
+                  for f in _promotion_file_rows(ws_id)]
     }
 
 @app.post("/api/promotions/workspaces")
@@ -210,8 +215,10 @@ async def process_promotion_sheets(ws_id: int, files: list[UploadFile] = File(..
 
     reviewed_texts = _reviewed_upload_texts(files, reviewed_texts_json, review_confirmed)
     sheets_texts = []
+    kept_bytes = []          # تُحفظ بعد نجاح التفريغ كله، في نفس معاملة الحفظ
     for idx, f in enumerate(files, start=1):
         content_bytes = await read_upload(f)
+        kept_bytes.append((f.filename, content_bytes))
         extracted = (reviewed_texts[idx-1] if reviewed_texts is not None
                      else await extract_text_with_ocr_async(content_bytes, f.filename))
         sheets_texts.append(f"=== كشف رقم ({idx}): {f.filename} ===\n{extracted}")
@@ -270,6 +277,8 @@ async def process_promotion_sheets(ws_id: int, files: list[UploadFile] = File(..
     unified = parsed.get("unified_records", [])
     conflicts = parsed.get("conflicts", [])
 
+    for kept_name, kept_payload in kept_bytes:
+        _store_promotion_file(cursor, ws_id, kept_name, kept_payload, "sheet")
     cursor.execute("""
         UPDATE promotion_workspaces
         SET sheets_data_json=?, sheets_conflicts_json=?, audit_log_json=?, full_report_draft=''
