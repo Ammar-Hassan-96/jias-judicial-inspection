@@ -5,6 +5,7 @@ if os.name != 'nt':
 import importlib.util
 import io
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -34,6 +35,22 @@ def _scan_png(text=SOURCE):
     out = io.BytesIO(); img.save(out, "PNG"); return out.getvalue()
 
 
+_DIACRITICS = dict.fromkeys(range(0x064B, 0x0653))
+
+
+def _norm(text):
+    """صيغة واحدة للمقارنة: توحيد الليغاتورات (ﷲ -> الله) وحذف التشكيل والتطويل والمسافات.
+
+    سبب وجودها: محرك OCR على ويندوز يخرج النص نفسه بصيغة أخرى (ليغاتورة، أو كسر سطر
+    داخل العبارة، أو مسافة زائدة)، وكان الاختبار يقارن النص الخام فيفشل على نسخة
+    بايثون أو محرك OCR غير الذي كُتب عليه. المقارنة المنطبعة تقيس ما يهم: أن الكلمات
+    نفسها وصلت، لا شكل تخزينها.
+    """
+    text = unicodedata.normalize("NFKC", text)
+    text = text.translate(_DIACRITICS).replace("\u0640", "")
+    return "".join(text.split())
+
+
 def setUpModule():
     global main, vault
     vault = tempfile.TemporaryDirectory(prefix="jias_up_test_")
@@ -57,7 +74,7 @@ class ScanFlowTests(unittest.TestCase):
         auto_ok = set(quality["ocr_pages"]) | set(quality["blank_pages"])
         remaining = [r["page"] for r in scan["candidates"] if r["page"] not in auto_ok]
         self.assertEqual(remaining, [], "confident OCR pages must not wait for manual review")
-        self.assertIn("حضر الموظف", text)
+        self.assertIn(_norm("حضر الموظف"), _norm(text))
 
     def test_reversed_arabic_text_layer_is_detected(self):
         self.assertTrue(main._arabic_text_looks_reversed(SOURCE[::-1]))
@@ -70,7 +87,7 @@ class ScanFlowTests(unittest.TestCase):
         page.insert_image(page.rect, stream=_scan_png())
         page.insert_text((20, 20), SOURCE[::-1], fontsize=1, render_mode=3)  # invisible, reversed
         text, quality = main.extract_pdf_text_with_quality(doc.tobytes())
-        self.assertIn("حضر الموظف", text)
+        self.assertIn(_norm("حضر الموظف"), _norm(text))
         self.assertIn(1, quality["ocr_pages"])
 
 
@@ -155,6 +172,24 @@ class SupportTests(unittest.TestCase):
                 else: s.bad += 1
         p = P(); p.feed((HERE / "index.html").read_text(encoding="utf-8"))
         self.assertEqual((p.bad, p.st), (0, []), "every section must live inside the main screen")
+
+    def test_the_error_log_is_never_held_open(self):
+        """سجل الأخطاء يُفتح ويُغلق لكل سطر: الملف المفتوح لا يُحذف ولا يُنقل على ويندوز.
+
+        سبب الاختبار: RotatingFileHandler كان يُبقي jias-errors.log مفتوحًا، ففشل حذف
+        مجلد الخزنة عند التنظيف بـPermissionError [WinError 32]، ويفشل مثله النسخ
+        الاحتياطي ونقل الخزنة أثناء عمل البرنامج على جهاز العميل.
+        """
+        import logging
+        handlers = logging.getLogger("jias.errors").handlers
+        self.assertTrue(handlers, "the error log needs a writer")
+        for handler in handlers:
+            self.assertFalse(getattr(handler, "stream", None), "a handler keeps the log file open")
+            self.assertFalse(hasattr(handler, "baseFilename"), "a file handler keeps the log open")
+        log = Path(main.DATA_DIR) / "jias-errors.log"
+        logging.getLogger("jias.errors").error("regression probe")
+        self.assertIn("regression probe", log.read_text(encoding="utf-8"))
+        os.remove(log)   # على ويندوز يفشل هذا لو بقي أي مقبض مفتوح على الملف
 
     def test_friendly_reasons_are_arabic(self):
         self.assertIn("Ollama", main._REASON_AR["connection"])

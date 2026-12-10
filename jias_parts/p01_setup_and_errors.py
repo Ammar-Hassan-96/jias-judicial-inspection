@@ -56,14 +56,56 @@ DB_NAME = os.path.join(DATA_DIR, "database.db")
 # Support/diagnostics: errors (never request contents or client text) go to a local log file in the vault folder.
 import logging as _logging
 import traceback as _traceback
-from logging.handlers import RotatingFileHandler as _RFH
+
+
+class _CloseAfterWriteHandler(_logging.Handler):
+    """يكتب سطر الخطأ ثم يغلق الملف: لا يبقى أي مقبض مفتوح على jias-errors.log.
+
+    سبب وجوده: كان RotatingFileHandler يُبقي الملف مفتوحًا طول عمل البرنامج، وويندوز
+    لا يحذف ولا ينقل ملفًا مفتوحًا. النتيجة عند العميل: PermissionError [WinError 32]
+    عند حذف مجلد الخزنة أو نقلها أو أخذ نسخة احتياطية، وفي الفحوص الآلية عند التنظيف.
+    الأخطاء نادرة، ففتح الملف لكل سطر وإغلاقه فورًا لا يكلّف شيئًا، ويعيد الدمج إلى
+    نفس الشكل: سطر لكل خطأ، وتدوير عند ميجابايت واحد.
+    """
+
+    def __init__(self, path, max_bytes=1_000_000, backup_count=3):
+        super().__init__()
+        self.path = path
+        self.max_bytes = max_bytes
+        self.backup_count = backup_count
+        self.setFormatter(_logging.Formatter("%(asctime)s %(message)s"))
+
+    def _rotate_if_needed(self, extra):
+        try:
+            if not os.path.isfile(self.path) or os.path.getsize(self.path) + extra <= self.max_bytes:
+                return
+            for index in range(self.backup_count - 1, 0, -1):
+                older = "%s.%d" % (self.path, index)
+                if os.path.isfile(older):
+                    os.replace(older, "%s.%d" % (self.path, index + 1))
+            os.replace(self.path, self.path + ".1")
+        except OSError:
+            pass
+
+    def emit(self, record):
+        try:
+            message = self.format(record) + "\n"
+            self._rotate_if_needed(len(message.encode("utf-8")))
+            with open(self.path, "a", encoding="utf-8") as handle:
+                handle.write(message)
+        except Exception:
+            self.handleError(record)
+
+
 _ERR_LOG = _logging.getLogger("jias.errors")
-try:
-    _h = _RFH(os.path.join(DATA_DIR, "jias-errors.log"), maxBytes=1_000_000, backupCount=3, encoding="utf-8")
-    _h.setFormatter(_logging.Formatter("%(asctime)s %(message)s"))
-    _ERR_LOG.addHandler(_h); _ERR_LOG.setLevel(_logging.ERROR)
-except OSError:
-    pass
+_ERR_LOG.propagate = False          # لا يتكرر السطر على شاشة التشخيص
+if not any(isinstance(h, _CloseAfterWriteHandler) for h in _ERR_LOG.handlers):
+    # وحدة main قد تُستورد أكثر من مرة في الفحوص؛ لا نضيف معالجًا ثانيًا للاسم نفسه
+    try:
+        _ERR_LOG.addHandler(_CloseAfterWriteHandler(os.path.join(DATA_DIR, "jias-errors.log")))
+        _ERR_LOG.setLevel(_logging.ERROR)
+    except OSError:
+        pass
 
 @app.exception_handler(Exception)
 async def _unhandled_error(request: Request, exc: Exception):
