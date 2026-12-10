@@ -5,6 +5,8 @@
 الحقيقية، ثم يفحص:
   - ملفات jias_parts وjs وfonts وreference_seed والواجهة والأيقونة؛
   - offline_ocr/ara.traineddata (بدونها لا قراءة عربية على جهاز لا يملك Tesseract عربيًا)؛
+    وهي التي تُطلب للنسخة المسلَّمة، لا برنامج Tesseract: البرنامج إما مجلد Tesseract-OCR في
+    المشروع أو نسخة مثبتة على الجهاز. غيابه لا يوقف البناء، ويُطبع تنبيه صريح بما يتوقف؛
   - numpy: كان في excludes مع أن ocr_layout.py وtable_digits.py يستوردانه، فيسقط
     بناء الجداول وقارئ الأرقام بلا رسالة. الفحص هنا يمنع عودته؛
   - cryptography: شهادة HTTPS للهاتف بلا openssl على الجهاز؛
@@ -18,6 +20,7 @@
     python verify_exe_bundle.py --all        # كل الملفات
 """
 import os
+import shutil
 import sys
 import types
 from pathlib import Path
@@ -89,6 +92,24 @@ def bundled_files(datas):
         elif os.path.isfile(src):
             files.append(os.path.basename(src))
     return sorted(files)
+
+
+def _find_installed_tesseract():
+    """برنامج Tesseract المثبت على هذا الجهاز، إن وُجد. لا يُنزَّل شيء من الشبكة هنا."""
+    configured = os.environ.get("TESSERACT_CMD", "").strip()
+    if configured and os.path.isfile(configured):
+        return configured
+    found = shutil.which("tesseract") or shutil.which("tesseract.exe")
+    if found:
+        return found
+    for path in (
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe"),
+    ):
+        if path and os.path.isfile(path):
+            return path
+    return ""
 
 
 def _frontend_files():
@@ -163,13 +184,34 @@ def main() -> int:
         # ترويسة ICO: 00 00 01 00 ثم عدد الصور. ملف تالف يمر من هنا فيظهر الافتراضي.
         if head[:4] != b"\x00\x00\x01\x00" or int.from_bytes(head[4:6], "little") < 1:
             problems.append("icon.ico تالف أو ليس ملف ICO صالحًا (ترويسته %r)" % head)
+    if "offline_ocr/ara.traineddata" not in present:
+        problems.append(
+            "حزمة اللغة العربية offline_ocr/ara.traineddata غير موجودة في مجلد المشروع: النسخة "
+            "لا تقرأ العربية على جهاز بلا إنترنت. البناء لا يُنزّل شيئًا من الشبكة؛ ضع الملف في "
+            "offline_ocr ثم أعد البناء.")
+    # برنامج Tesseract ليس جزءًا من المشروع ولا من حزمة اللغة: إما مجلد Tesseract-OCR في
+    # المشروع، أو نسخة مثبتة على الجهاز يستخدمها البرنامج وقت التشغيل. غيابه لا يوقف البناء،
+    # ويُقال بصراحة لأن ما يتوقف هو قراءة الصفحات الممسوحة وحدها.
     if not any(f.startswith("Tesseract-OCR/") for f in files):
-        message = ("Tesseract-OCR غير موجود في مجلد البناء: النسخة تصل بلا قراءة للصفحات "
-                   "الممسوحة على جهاز بلا إنترنت. شغّل Setup_OCR_Arabic.cmd مرة واحدة قبل البناء.")
-        if release:
-            problems.append(message)
+        installed_tesseract = _find_installed_tesseract()
+        if installed_tesseract:
+            print("[ملاحظة] مجلد Tesseract-OCR ليس داخل النسخة، والبرنامج المثبت على هذا الجهاز "
+                  "هو الذي يقرأ الصفحات الممسوحة:")
+            print("        %s" % installed_tesseract)
+            print("        حزمة اللغة العربية داخل النسخة (offline_ocr)، فلا يحتاج العميل إنترنت لها.")
         else:
-            print("[تنبيه] " + message)
+            print("")
+            print("=" * 72)
+            print("[تنبيه مهم] هذه النسخة تُبنى بلا برنامج Tesseract، فلا قراءة للصفحات الممسوحة.")
+            print("  الموجود داخل النسخة: offline_ocr/ara.traineddata (حزمة اللغة العربية) — لا تحتاج إنترنت.")
+            print("  الناقص: برنامج Tesseract نفسه (tesseract.exe)، وليس في هذا المجلد ولا مثبتًا على الجهاز.")
+            print("  البناء يكمل، وكل شيء يعمل إلا قراءة الصور والصفحات الممسوحة، وتظهر في شاشة")
+            print("  الحالة: استخراج النص العربي OCR — غير متاح.")
+            print("  حل مرة واحدة بلا إنترنت: انسخ مجلد Tesseract-OCR من جهاز فيه Tesseract إلى")
+            print("  مجلد المشروع بجوار build_exe.bat، ثم أعد البناء.")
+            print("  أو مرة واحدة بإنترنت: شغّل Setup_OCR_Arabic.cmd.")
+            print("=" * 72)
+            print("")
     print("يُنسخ بجوار JIAS.exe بعد البناء (ليس داخل الحزمة): voice_engine (نموذج الصوت)، "
           "offline_ai (المحرك المحلي). build_exe.bat ينسخهما إن كانا في المجلد.")
 
