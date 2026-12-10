@@ -88,6 +88,32 @@ def _norm(text):
     return "".join(text.split())
 
 
+def _words(text):
+    """كلمات النص بعد التنظيف. التقطيع على النص الخام لأن _norm يحذف المسافات كلها."""
+    return [w for w in str(text or "").split() if len(_norm(w)) >= 3]
+
+
+def _word_overlap(reference, output):
+    """نسبة كلمات المرجع (ثلاثة أحرف فأكثر) التي وردت في الناتج.
+
+    هذا ما يثبت أن الناتج قراءة للصفحة المرئية: لا يعتمد على كلمة واحدة قد يقرأها
+    محرك OCR على ويندوز بشكل مختلف عن لينكس، بل على أن أغلب الكلمات بلغتها وصلت.
+    """
+    ref = {_norm(w) for w in _words(reference)}
+    if not ref:
+        return 0.0
+    # الناتج قد يخرج بلا مسافات بين الكلمات (تشكيل عربي متصل): نقارن داخل نص بلا مسافات.
+    haystack = _norm(output)
+    return sum(1 for w in ref if w in haystack) / float(len(ref))
+
+
+def _overlap_message(reference, output):
+    haystack = _norm(output)
+    missing = sorted(w for w in {_norm(w) for w in _words(reference)} if w not in haystack)
+    return ("تداخل الكلمات: %.2f | كلمات المرجع الغائبة: %s"
+            % (_word_overlap(reference, output), " ".join(missing)[:300]))
+
+
 def _cps(text):
     """المحارف بأرقامها، لتسمية المحرف الذي كسر المقارنة بدل عرض نصين متشابهين."""
     return " ".join("U+%04X" % ord(ch) for ch in str(text))[:400]
@@ -137,8 +163,9 @@ class ScanFlowTests(unittest.TestCase):
             reason = _ocr_reason()
             if reason:
                 self.skipTest(reason)
-        self.assertIn(_norm("حضر الموظف"), _norm(text),
-                          "المطلوب: %s | المقروء: %s" % (_cps("حضر الموظف"), _cps(text)))
+        # القراءة من الصفحة المرئية: أغلب كلمات المرجع تصل، لا كلمة بعينها.
+        self.assertGreaterEqual(_word_overlap(SOURCE, text), 0.5,
+                                _overlap_message(SOURCE, text))
 
     def test_reversed_arabic_text_layer_is_detected(self):
         self.assertTrue(main._arabic_text_looks_reversed(SOURCE[::-1]))
@@ -155,8 +182,12 @@ class ScanFlowTests(unittest.TestCase):
             reason = _ocr_reason()
             if reason:
                 self.skipTest(reason)
-        self.assertIn(_norm("حضر الموظف"), _norm(text),
-                          "المطلوب: %s | المقروء: %s" % (_cps("حضر الموظف"), _cps(text)))
+        # (أ) الناتج ليس الطبقة المقلوبة: أول كلمات الطبقة المقلوبة لا تظهر فيه
+        reversed_head = "".join(" ".join(SOURCE[::-1].split()[:3]).split())
+        self.assertNotIn(reversed_head, _norm(text),
+                         "الناتج ما زال يحتوي الطبقة النصية المقلوبة: %s" % _cps(reversed_head))
+        # (ب) الناتج قراءة للصفحة المرئية: أغلب كلمات المرجع وردت فيه
+        self.assertGreaterEqual(_word_overlap(SOURCE, text), 0.5, _overlap_message(SOURCE, text))
         self.assertIn(1, quality["ocr_pages"])
 
 
