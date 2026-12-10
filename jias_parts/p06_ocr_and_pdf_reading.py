@@ -1,4 +1,5 @@
 import numeric_audit
+import ocr_data_dir
 import unicodedata
 init_stats_db()
 
@@ -56,65 +57,13 @@ def _prepare_tesseract():
                     tesseract_path = p
                     pytesseract.pytesseract.tesseract_cmd = _short_windows_path(p)
                     break
-        # 1) بيانات العربية التي نسلّمها مع البرنامج أولًا، دائمًا وأيًّا كان tesseract.exe.
-        #    السبب: Tesseract المثبت على الجهاز قد يكون بلا حزمة عربية صالحة، أو فيها ملف
-        #    تالف. كان ترتيب البحث يبدأ بتثبيت الجهاز، فإذا وجد ملفًا اسمه ara.traineddata
-        #    استخدمه ولو كان تالفًا، فيقول Tesseract: Failed loading language ara.
-        #    البيانات التي نسلّمها هي المرجع، و--tessdata-dir يُمرَّر في كل نداء.
-        data_candidates = []
-        bundled_ara = ""
-        for _base in jias_paths.resource_dirs():
-            _cand = os.path.join(_base, "offline_ocr", "ara.traineddata")
-            if os.path.isfile(_cand):
-                bundled_ara = _cand
-                break
-        if bundled_ara:
-            bundled_dir = os.path.join(DATA_DIR, "tessdata_normalized")
-            os.makedirs(bundled_dir, exist_ok=True)
-            bundled_target = os.path.join(bundled_dir, "ara.traineddata")
-            if (not os.path.isfile(bundled_target)
-                    or os.path.getsize(bundled_target) != os.path.getsize(bundled_ara)):
-                shutil.copy2(bundled_ara, bundled_target)
-            data_candidates.append(bundled_dir)
-        # 2) بيانات تثبيت الجهاز بعدها، احتياطًا فقط إن لم تكن الحزمة في النسخة.
-        if configured_tessdata and os.path.isdir(configured_tessdata):
-            data_candidates.append(configured_tessdata)
-            nested = os.path.join(configured_tessdata, "tessdata")
-            if os.path.isdir(nested):
-                data_candidates.append(nested)
-        if tesseract_path:
-            adjacent = os.path.join(os.path.dirname(tesseract_path), "tessdata")
-            if os.path.isdir(adjacent):
-                data_candidates.append(adjacent)
-        for data_dir in dict.fromkeys(data_candidates):
-            exact_arabic = os.path.join(data_dir, "ara.traineddata")
-            malformed_arabic = [name for name in os.listdir(data_dir)
-                                if re.fullmatch(r"ara\s+\.traineddata", name, re.IGNORECASE)]
-            if not os.path.isfile(exact_arabic) and malformed_arabic:
-                # Some Windows Tesseract installs ship this language file with a
-                # stray space before .traineddata. Copy to the writable vault data
-                # directory with normalized names; never modify Program Files.
-                normalized_dir = os.path.join(DATA_DIR, "tessdata_normalized")
-                os.makedirs(normalized_dir, exist_ok=True)
-                for name in os.listdir(data_dir):
-                    if name.lower().endswith(".traineddata"):
-                        clean_name = re.sub(r"\s+(\.traineddata)$", r"\1", name, flags=re.IGNORECASE)
-                        shutil.copy2(os.path.join(data_dir, name), os.path.join(normalized_dir, clean_name))
-                data_dir = normalized_dir
-                exact_arabic = os.path.join(data_dir, "ara.traineddata")
-            if os.path.isfile(exact_arabic):
-                short_data_dir = _short_windows_path(data_dir)
-                if not short_data_dir.isascii():
-                    raise HTTPException(status_code=503, detail="تعذر تجهيز مسار بيانات OCR العربي: المسار يحوي حروفًا غير لاتينية لا يقرأها Tesseract. انقل مجلد البيانات إلى مسار لاتيني.")
-                # pytesseract uses POSIX shlex for get_languages(), where Windows
-                # backslashes become escapes. Forward slashes survive both its
-                # language probe and Windows Tesseract invocation. The path is quoted:
-                # shlex splits on spaces, and a Windows user name like "Gigabyte HP"
-                # would otherwise cut the path in half and Tesseract would find no language.
-                _OCR_TESSDATA_CONFIG = '--tessdata-dir "%s"' % short_data_dir.replace(os.sep, '/')
-                break
-        if not _OCR_TESSDATA_CONFIG:
-            raise HTTPException(status_code=503, detail="حزمة اللغة العربية غير موجودة: offline_ocr/ara.traineddata مفقود من النسخة، ولا يوجد بديل عربي صالح في Tesseract المثبت على الجهاز.")
+        # من أي مجلد يقرأ Tesseract العربية: يُحسم في ocr_data_dir، وفيه التحقق أن
+        # الملف موجود فعلًا قبل تمرير المجلد، فلا يصل إلى Tesseract مسار فارغ.
+        try:
+            _OCR_TESSDATA_CONFIG = ocr_data_dir.resolve(
+                tesseract_path, DATA_DIR, jias_paths.resource_dirs(), _short_windows_path)
+        except ocr_data_dir.TessdataUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
         try:
             langs = pytesseract.get_languages(config=_OCR_TESSDATA_CONFIG)
         except Exception:
