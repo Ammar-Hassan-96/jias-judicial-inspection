@@ -109,6 +109,9 @@ a = Analysis(
 pyz = PYZ(a.pure)
 
 _icon = os.path.join(BASE, "icon.ico") if os.path.exists(os.path.join(BASE, "icon.ico")) else None
+print("[ICON] exe icon = %s | exists = %s" % (_icon, bool(_icon) and os.path.exists(_icon)))
+if not _icon:
+    raise SystemExit("[STOP] icon.ico is not next to this spec: the exe would wear the PyInstaller icon.")
 
 if ONE_FILE:
     exe = EXE(

@@ -155,6 +155,14 @@ def main() -> int:
                         "لن يجدها البرنامج بجوار JIAS.exe")
     if not exe_kwargs.get("icon"):
         problems.append("الأيقونة غير مضبوطة في EXE، فستظهر أيقونة PyInstaller الافتراضية")
+    icon_path = ROOT / "icon.ico"
+    if not icon_path.is_file():
+        problems.append("icon.ico غير موجود في مجلد المشروع، فلا أيقونة للناتج ولا نسخ لها في dist")
+    else:
+        head = icon_path.read_bytes()[:6]
+        # ترويسة ICO: 00 00 01 00 ثم عدد الصور. ملف تالف يمر من هنا فيظهر الافتراضي.
+        if head[:4] != b"\x00\x00\x01\x00" or int.from_bytes(head[4:6], "little") < 1:
+            problems.append("icon.ico تالف أو ليس ملف ICO صالحًا (ترويسته %r)" % head)
     if not any(f.startswith("Tesseract-OCR/") for f in files):
         message = ("Tesseract-OCR غير موجود في مجلد البناء: النسخة تصل بلا قراءة للصفحات "
                    "الممسوحة على جهاز بلا إنترنت. شغّل Setup_OCR_Arabic.cmd مرة واحدة قبل البناء.")

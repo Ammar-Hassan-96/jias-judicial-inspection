@@ -97,6 +97,25 @@ if exist "offline_ai\ollama\ollama.exe" (
   echo       offline_ai: not in this folder, so the AI bundle travels separately
 )
 
+echo [6/7] putting the icons next to JIAS.exe and proving they are there
+copy /y "icon.ico" "dist\JIAS\icon.ico" >nul
+copy /y "icon-192.png" "dist\JIAS\icon-192.png" >nul
+copy /y "icon-512.png" "dist\JIAS\icon-512.png" >nul
+if not exist "dist\JIAS\icon.ico" (
+  echo [STOP] icon.ico did not reach dist\JIAS. Nothing was shipped.
+  goto :fail
+)
+if not exist "dist\JIAS\icon-192.png" (
+  echo [STOP] icon-192.png did not reach dist\JIAS. Nothing was shipped.
+  goto :fail
+)
+if not exist "dist\JIAS\icon-512.png" (
+  echo [STOP] icon-512.png did not reach dist\JIAS. Nothing was shipped.
+  goto :fail
+)
+for %%I in ("dist\JIAS\icon.ico") do echo       icon.ico in dist\JIAS: %%~zI bytes
+"%JIAS_PYTHON%" -c "import hashlib;print('      icon.ico sha256 in dist:', hashlib.sha256(open(r'dist\JIAS\icon.ico','rb').read()).hexdigest())"
+
 echo [7/7] checking the built program itself
 "dist\JIAS\JIAS.exe" --self-check
 if errorlevel 1 (
