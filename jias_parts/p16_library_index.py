@@ -322,14 +322,27 @@ def get_reference_map(ref_id: int):
 def get_library_map(q: str = "", only_missing: bool = False, limit: int = 200):
     """خريطة المكتبة كلها: ما فُهرس آليًا وما بقي بلا خريطة (المواد المجهولة)."""
     tokens = [token for token in _norm_search_text(q).split() if token]
+    map_sql = ("SELECT r.id, r.title, COALESCE(r.doc_code,''), COALESCE(r.folder_path,''), r.doc_type, "
+               "COALESCE(r.search_blob,''), length(r.content), "
+               "(SELECT COUNT(*) FROM reference_units u WHERE u.reference_id=r.id) "
+               "FROM reference_docs r ORDER BY r.id DESC")
     conn = sqlite3.connect(DB_NAME)
     try:
-        rows = conn.execute(
-            "SELECT r.id, r.title, COALESCE(r.doc_code,''), COALESCE(r.folder_path,''), r.doc_type, "
-            "COALESCE(r.search_blob,''), length(r.content), "
-            "(SELECT COUNT(*) FROM reference_units u WHERE u.reference_id=r.id) "
-            "FROM reference_docs r ORDER BY r.id DESC").fetchall()
+        rows = conn.execute(map_sql).fetchall()
         derived = _derived_raw_texts(conn)
+        # نص موجود بلا أي وحدة: يُبنى له وحدة الآن، أيًا كان المسار الذي أنشأ الصف.
+        # كان الصف يبقى «نص بلا خريطة» إلى الأبد لأن البناء كان يحدث في مسار الحفظ وحده.
+        repaired = 0
+        for row in rows:
+            chars = int(row[6] or 0) or len(derived.get(int(row[0]), ""))
+            if chars > 0 and int(row[7] or 0) == 0 and repaired < 200:
+                try:
+                    if _ensure_reference_units(int(row[0])):
+                        repaired += 1
+                except Exception:
+                    pass
+        if repaired:
+            rows = conn.execute(map_sql).fetchall()
         try:
             ocr_missing_ids = {int(d[0]) for d in conn.execute(
                 "SELECT DISTINCT reference_id FROM reference_derived_text "
